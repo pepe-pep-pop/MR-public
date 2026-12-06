@@ -17,6 +17,10 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseIndice, precisione, workspaceRepos } from './giro.mjs';
 import { toSegnalazioni } from './lib/segnalazione.mjs';
+import { RepoView } from './lib/repo.mjs';
+import { reposPerCausa } from './lib/altri.mjs';
+import { rimozioneNelDoc } from './lib/rimozione.mjs';
+import { soloInCommento, parolaIntera } from './lib/cause.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const GIRO = join(here, 'giro.mjs');
@@ -441,6 +445,106 @@ const b4 = realpathSync(mkdtempSync(join(tmpdir(), 'mr-giro-z37-')));
   });
 }
 rmSync(b4, { recursive: true, force: true });
+
+// ── 0.6-z39: falsi positivi del giro 8 ───────────────────────────────────────
+{
+  const g = (root, ...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a]);
+  const z = join(base, 'z39');
+  const radice = join(z, 'radice');
+  const annidato = join(radice, 'sotto', 'annidato-app');
+  // radice: nome vero tolto, nome solo in un commento, nome solo in un test, un file rinominato
+  write(radice, 'src/app.ts', 'export const presente = 1;\nexport const nome_vero_z = 2;\n// la libreria risponde codice_esterno_x per entrambi\n');
+  write(radice, 'test/app.test.ts', "it('campo_payload_y', () => {});\n");
+  write(radice, 'src/modulo.ts', 'export const modulo = 1;\n');
+  write(radice, '.gitignore', 'sotto/\n');
+  execFileSync('git', ['init', '-q', radice]);
+  g(radice, 'add', '-A');
+  g(radice, 'commit', '-q', '-m', 'uno');
+  write(radice, 'src/app.ts', 'export const presente = 1;\n');
+  rmSync(join(radice, 'test/app.test.ts'));
+  mkdirSync(join(radice, 'lib'), { recursive: true });
+  g(radice, 'mv', 'src/modulo.ts', 'lib/modulo.ts');
+  g(radice, 'add', '-A');
+  g(radice, 'commit', '-q', '-m', 'due');
+  // repo annidato (un clone di un altro progetto): campo_annidato c'era ed è stato tolto
+  write(annidato, 'app/main.kt', 'val campo_annidato = 1\n');
+  execFileSync('git', ['init', '-q', annidato]);
+  g(annidato, 'add', '-A');
+  g(annidato, 'commit', '-q', '-m', 'uno');
+  write(annidato, 'app/main.kt', 'val altro = 1\n');
+  g(annidato, 'add', '-A');
+  g(annidato, 'commit', '-q', '-m', 'riscrittura');
+  const vR = new RepoView(radice, 'HEAD');
+  const vA = new RepoView(annidato, 'HEAD');
+  const testi = {
+    'a.md': 'Il campo `campo_annidato` del frontmatter.\n',
+    'b.md': 'Nell\'app `annidato-app` il campo `campo_annidato`.\n',
+  };
+  const rec = (doc, line, kind, claim) => ({ doc, line, section: '# A', kind, claim, key: claim, status: 'not_found', code_repo: 'radice' });
+  const recs = [
+    rec('c.md', 1, 'identifier', 'nome_vero_z'), rec('c.md', 2, 'identifier', 'codice_esterno_x'), rec('c.md', 3, 'identifier', 'campo_payload_y'),
+    rec('c.md', 4, 'path', 'src/modulo.ts'), rec('a.md', 1, 'identifier', 'campo_annidato'), rec('b.md', 1, 'identifier', 'campo_annidato'),
+  ];
+  const righe = { 'c.md': ['Usa `nome_vero_z`.', 'Errore `codice_esterno_x`.', 'Campo `campo_payload_y`.', 'File `src/modulo.ts`.'], 'a.md': [testi['a.md']], 'b.md': [testi['b.md']] };
+  const out = toSegnalazioni({ repo: 'radice', tool: 'mr' }, recs, [], () => vR, {
+    onlyCaused: true, today: '2026-12-05',
+    lineText: (d, n) => righe[d][n - 1], rawLine: (d, n) => righe[d][n - 1], docLines: (d) => righe[d],
+    reposForDoc: () => [vR, vA],
+    reposForCauseDoc: (d) => reposPerCausa([vR, vA], { docRoot: radice, testo: testi[d] || '' }),
+  });
+  const why = Object.fromEntries(out.appendix.map((a) => [`${a.doc}:${a.line}`, a.reason]));
+
+  test('0.6-z39 fix 2: la causa viene dal repo del doc o da un annidato che il doc nomina, e lo dice', () => {
+    assert(/^mai nel codice di radice:/.test(why['a.md:1'] || ''), `a.md non nomina il repo annidato: ${why['a.md:1']}`);
+    assert(/Segnalazione — b\.md/.test(out.text) && /`campo_annidato` non trovato in radice · causato da [0-9a-f]+ \S+ \(repo annidato-app\)/.test(out.text), out.text);
+    assert(reposPerCausa([vR, vA], { docRoot: radice, testo: 'niente', mappa: true }).length === 2, 'con la mappa restano tutti');
+  });
+
+  test('0.6-z39 fix 3: nome solo in un commento o in un test = mai nel codice; il nome vero resta', () => {
+    assert(/`nome_vero_z` non trovato in radice · causato da/.test(out.text), out.text);
+    assert(/^mai nel codice di radice: c'è solo in doc, test, fixture o commenti/.test(why['c.md:2'] || ''), `commento: ${why['c.md:2']}`);
+    assert(/^mai nel codice di radice/.test(why['c.md:3'] || ''), `test: ${why['c.md:3']}`);
+    const re = new RegExp(parolaIntera('x_y'));
+    assert(soloInCommento('  // usa x_y', re) && soloInCommento('a = 1  # x_y', re) && !soloInCommento('call(x_y) // nota', re) && !soloInCommento("k = 'x_y'", re), 'soloInCommento');
+  });
+
+  test('0.6-z39 fix 5: path rinominato dal commit della causa → «spostato in»; altrimenti l\'aiuto del giro', () => {
+    assert(/path `src\/modulo\.ts` spostato in `lib\/modulo\.ts` · causato da/.test(out.text), out.text);
+    // file cancellato (non rinominato) con lo stesso nome in un altro repo: lo dice opts.spostato
+    const recs2 = [{ doc: 'd.md', line: 1, section: '# A', kind: 'path', claim: 'test/app.test.ts', key: 'test/app.test.ts', status: 'not_found' }];
+    const o2 = toSegnalazioni({ repo: 'radice', tool: 'mr' }, recs2, [], () => vR, {
+      onlyCaused: true, lineText: () => 'File `test/app.test.ts`.', rawLine: () => 'File `test/app.test.ts`.', reposForDoc: () => [vR],
+      spostato: () => 'altro-repo/test/app.test.ts',
+    });
+    assert(/path `test\/app\.test\.ts` spostato in `altro-repo\/test\/app\.test\.ts`/.test(o2.text), o2.text);
+  });
+}
+
+test('0.6-z39 fix 4: rimozione detta nel titolo, nel paragrafo dopo o in un\'altra riga con lo stesso nome', () => {
+  // titolo del doc «opzione ritirata» (frontmatter)
+  const d1 = ['---', "title: 'Runbook — Pulsante finto (opzione ritirata il 26/11)'", '---', '# Runbook', '', '## Cosa fa', '', '- Regola in `_comune/finto.ts`.'];
+  assert(/titolo del doc/.test(rimozioneNelDoc(d1, 8, '_comune/finto.ts', 'path') || ''), 'titolo');
+  // paragrafo dopo: «il paragrafo … qui sopra vale solo come storia» (blockquote)
+  const d2 = ['# Handoff', '', '> **Fasi** (12/11): ogni PATCH (`src/aggiorna-finto.ts`), con', '> `ripiego_finto` nel log.', '>', '> **30/11: area TOLTA.** Il paragrafo sulle fasi qui sopra vale solo come storia.'];
+  assert(/vale solo come storia/.test(rimozioneNelDoc(d2, 4, 'ripiego_finto', 'identifier') || ''), 'qui sopra');
+  // altra riga con lo stesso nome di file e «andato via»
+  const d3 = ['# H', '', 'Ogni PATCH passa da `src/aggiorna-finto.ts`.', '', '## Dopo', '', 'Con la dashboard è andato via `aggiorna-finto.ts`.'];
+  assert(/riga 7: «andato via»/.test(rimozioneNelDoc(d3, 3, 'src/aggiorna-finto.ts', 'path') || ''), 'andato via');
+  // tabella di avanzamento: cartella del path e «Fatto»
+  const d4 = ['# H', '', '## Trovato', '', '1. `public/guida-finta/uno.pdf` è pubblico.', '', '## Avanzamento', '', '| Punto | Stato |', '|---|---|', '| PDF in `/guida-finta/` | **Fatto.** PR #2 |'];
+  assert(/riga 11: «Fatto»/.test(rimozioneNelDoc(d4, 5, 'public/guida-finta/uno.pdf', 'path') || ''), 'Fatto');
+  // «non si legge più» nella stessa frase
+  const d5 = ['Non esiste una proprietà che lo accende: `prop_finta_area` non si legge più (resta sul CRM).'];
+  assert(/non … più/.test(rimozioneNelDoc(d5, 1, 'prop_finta_area', 'identifier') || ''), 'non si legge più');
+  // nessuna rimozione: un altro nome tolto, «Fatto» senza il nome, cartella corta
+  const d6 = ['# H', '', 'Usa `src/vivo.ts` e `src/lib/x.ts`.', '', '| `src/altro.ts` | tolto |', '| Deploy | **Fatto** |', '| `src/` | tolto |'];
+  assert(rimozioneNelDoc(d6, 3, 'src/vivo.ts', 'path') === null && rimozioneNelDoc(d6, 3, 'src/lib/x.ts', 'path') === null, 'falsi agganci');
+  // titolo di sezione «Cosa faceva …» e «ritirata»: storico nel giro
+  const fakeRepo = { rev: 'HEAD', git: () => { throw new Error('no'); }, grepMatches: () => [], listFiles: () => [], hasDir: () => false, root: '/nonexistent' };
+  const recs = [1, 2].map((line) => ({ doc: 'a.md', line, section: line === 1 ? '## Cosa faceva la #488' : '## Opzione ritirata', kind: 'identifier', claim: 'nome_x', key: 'nome_x', status: 'not_found' }));
+  const o = toSegnalazioni({ repo: 'r', tool: 'mr' }, recs, [], () => fakeRepo, { onlyCaused: true, lineText: () => 'Usa `nome_x`.', rawLine: () => 'Usa `nome_x`.', reposForDoc: () => [] });
+  assert(o.appendix.every((a) => /^storico: il titolo della sezione/.test(a.reason)), JSON.stringify(o.appendix));
+});
 
 rmSync(base, { recursive: true, force: true });
 const ok = results.filter(Boolean).length;

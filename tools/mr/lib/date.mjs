@@ -27,6 +27,7 @@
  */
 
 import { gitSicuro } from '../../lib/git-sicuro.mjs';
+import { limiteFile, registraSaltato } from './repo.mjs';
 
 export const REDAZIONI_FILE = 'mr.redazioni';
 
@@ -223,18 +224,30 @@ export function commitsDiTutti(root, rev, rels) {
 /** contenuto di molti `<rev>:<path>` con un solo `git cat-file --batch`: null se l'oggetto non c'è */
 export function leggiBlob(root, richieste) {
   if (!richieste.length) return [];
-  const raw = gitSicuro(root, ['cat-file', '--batch'], { input: richieste.map((r) => r.replace(/\n/g, '')).join('\n') + '\n', maxBuffer: 1024 * 1024 * 1024 });
-  const out = [];
+  const reqs = richieste.map((r) => r.replace(/\n/g, ''));
+  // 0.6-z40 (R13): oltre il limite di dimensione il blob non si legge (null, e un file saltato nel report)
+  const dim = gitSicuro(root, ['cat-file', '--batch-check'], { input: reqs.join('\n') + '\n', encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 }).split('\n');
+  const max = limiteFile();
+  const grandi = new Set();
+  reqs.forEach((r, i) => {
+    const m = (dim[i] || '').match(/^\S+ blob (\d+)$/);
+    if (m && Number(m[1]) > max) { grandi.add(i); registraSaltato(root, r.slice(r.indexOf(':') + 1), Number(m[1])); }
+  });
+  const idx = reqs.map((_, i) => i).filter((i) => !grandi.has(i));
+  const raw = idx.length ? gitSicuro(root, ['cat-file', '--batch'], { input: idx.map((i) => reqs[i]).join('\n') + '\n', maxBuffer: 256 * 1024 * 1024 }) : Buffer.alloc(0);
+  const letti = [];
   let i = 0;
-  while (out.length < richieste.length && i < raw.length) {
+  while (letti.length < idx.length && i < raw.length) {
     const nl = raw.indexOf(10, i);
     const header = raw.subarray(i, nl).toString('utf-8');
     i = nl + 1;
-    if (/ missing$| ambiguous$/.test(header)) { out.push(null); continue; }
+    if (/ missing$| ambiguous$/.test(header)) { letti.push(null); continue; }
     const size = Number(header.split(' ')[2]);
-    out.push(raw.subarray(i, i + size).toString('utf-8'));
+    letti.push(raw.subarray(i, i + size).toString('utf-8'));
     i += size + 1;
   }
+  const out = richieste.map(() => null);
+  idx.forEach((k, j) => { out[k] = letti[j] ?? null; });
   return out;
 }
 

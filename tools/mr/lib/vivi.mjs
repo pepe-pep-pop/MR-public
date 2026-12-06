@@ -37,11 +37,16 @@ export function isFixture(reason) {
   return reason === 'fixture di test' || /^«fixtures?» nel path$/.test(reason || '');
 }
 
+// 0.6-z39 (fix 1 del giro 8): archivio degli hof (regola del 24/11: lo storico di un hof sta in
+// `hof-archivio/AAAA-MM.md`). Storico sempre, anche con status active copiato dalla testa dell'hof
+export const HOF_ARCHIVIO = 'hof-archivio/ (storico degli hof)';
+
 /** il doc (path relativo al repo) è storico per il giro? ritorna il motivo o null */
 export function isGiroHistorical(rel) {
   const low = rel.toLowerCase();
   const segs = low.split('/');
   const base = segs[segs.length - 1];
+  if (segs.slice(0, -1).includes('hof-archivio')) return HOF_ARCHIVIO;
   if (base.startsWith('hof-')) return 'hof-*';
   if (low.includes('docs/superpowers/')) return 'docs/superpowers/';
   if (segs.some((sg) => sg === '_out' || sg.startsWith('_output'))) return '_out/, _output*/ (generati)';
@@ -81,7 +86,7 @@ const RIGHE_IN_TESTA = 15;
  * @returns {string|null} perché è vivo, o null
  */
 export function vivoDichiarato(motivo, text) {
-  if (!motivo || isFixture(motivo) || motivo.startsWith('_out/')) return null;
+  if (!motivo || isFixture(motivo) || motivo.startsWith('_out/') || motivo === HOF_ARCHIVIO) return null;
   const fm = readFrontmatter(text || '');
   if (typeof fm.status === 'string' && STATUS_VIVI.has(fm.status.toLowerCase())) return `status: ${fm.status.toLowerCase()}`;
   if (motivo !== 'datato') return null;

@@ -41,7 +41,7 @@ import { readFrontmatter, historicalReason, erroreFrontmatter } from './lib/fron
 import { messaggioParser, bloccoMr } from '../lib/illeggibile.mjs';
 import { nonVivo, hofSuperati, dataUltimoCommit } from './lib/vivi.mjs';
 import { shaNonRisolti } from '../lib/redazioni.mjs';
-import { DriftContext, evaluateRef } from './lib/drift.mjs';
+import { DriftContext, evaluateRef, remoteSlug } from './lib/drift.mjs';
 import { parseDiff, targetDiff, findImpacted, versionOnly } from './lib/impact.mjs';
 import { RepoMap } from './lib/repomap.mjs';
 import { planVerify, textChanges, applyUpdates } from './lib/verify.mjs';
@@ -57,7 +57,7 @@ import { proposeLinks, insertAnchors } from './lib/suggest.mjs';
 import { REDAZIONI_FILE, parseRedazioni, commitsDelFile, dateDaCommit, soloFrontmatterGit, dateImport, commitsDiTutti, dateDiTutti } from './lib/date.mjs';
 import { toJson, toMarkdown, scanToMarkdown, summarizeRefs, impactToMarkdown, ancoraToccata, NON_BLOCCA, recordMostrabile } from './lib/report.mjs';
 
-export const MR_VERSION = '0.6.0-z38';
+export const MR_VERSION = '0.6.0-z40';
 const COMMANDS = ['claims', 'scan', 'impact', 'verify', 'suggest-links', 'remap', 'coverage', 'rivisto', 'date', 'vivi', 'env', 'stato', 'indice', 'trova'];
 const WRITERS = new Set(['verify', 'suggest-links', 'remap', 'rivisto', 'indice']);
 
@@ -385,7 +385,10 @@ export function runScan(opts) {
   // repo: owner/nome si abbinano a uno qualunque dei repo dichiarati
   const refs = [];
   const refErrors = [];
-  const remote = opts.remote ? new RemoteRepos() : null;
+  // 0.6-z40 (R9): righe di diff solo per i repo in elenco (`remoti:` di mr.repos.yaml, remote dei repo locali noti)
+  const remote = opts.remote
+    ? new RemoteRepos({ ammessi: [...(res.map?.remoti || []), ...res.all.map((r) => remoteSlug(r)).filter(Boolean)] })
+    : null;
   for (const d of docs) {
     const out = refsOfDoc(repo, d, res.reposFor(d)[0], res.all, ignore, { subjects: opts.subjects, remote });
     out.errors.forEach((e) => refErrors.push({ doc: d, error: e }));

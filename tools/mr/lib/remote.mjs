@@ -6,14 +6,24 @@
  * (servirebbe la ricerca nel repo remoto). Livelli `remote-regex`, `remote-occurrences`,
  * `remote-file`. Diff ridotto al simbolo e oscurato come in locale.
  *
- * `MR_GH_BIN` permette di sostituire `gh` (test senza rete). Token in sola lettura (0.6-z13): vedi `ghEsegui`.
+ * `MR_GH_BIN` permette di sostituire `gh` (test senza rete), solo con un path assoluto a un eseguibile (`ghBinario`). Token in sola lettura (0.6-z13): vedi `ghEsegui`.
  */
 
 import { execFileSync } from 'node:child_process';
+import { accessSync, statSync, constants as fsc } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { findSymbol, normalizeBody } from './symbols.mjs';
 import { lineDiff, redactLine } from './drift.mjs';
 
 const MAX_DIFF = 40;
+
+/**
+ * Slug `owner/repo` valido (0.6-z40, R9): solo `^[\w.-]+/[\w.-]+$`, e non `.` né `..` come parti. Lo slug
+ * viene dal frontmatter o da un'ancora di un doc, quindi è un dato: non si compone un path API senza questo.
+ */
+export function slugValido(slug) {
+  return typeof slug === 'string' && /^[\w.-]+\/[\w.-]+$/.test(slug) && !slug.split('/').some((p) => /^\.+$/.test(p));
+}
 
 /**
  * Ogni chiamata di MR a `gh` passa da qui (0.6-z13, R8 del report di sicurezza). MR può usare un token
@@ -67,12 +77,37 @@ function ownerDegliArgomenti(args) {
   return owner && /^[A-Za-z0-9_.-]+$/.test(owner) ? owner : null;
 }
 
+/**
+ * Eseguibile di `gh` (0.6-z40, R14): `MR_GH_BIN` vale solo se è un path assoluto a un file eseguibile
+ * esistente (serve ai test). Altrimenti si usa `gh` e si avvisa su stderr, una volta sola.
+ */
+let avvisoGhBin = false;
+export function ghBinario(env = process.env) {
+  const v = env.MR_GH_BIN;
+  if (v === undefined || v === '') return 'gh';
+  let ok = false;
+  if (isAbsolute(v)) {
+    try {
+      accessSync(v, fsc.X_OK);
+      ok = statSync(v).isFile();
+    } catch {
+      ok = false;
+    }
+  }
+  if (ok) return v;
+  if (!avvisoGhBin) {
+    avvisoGhBin = true;
+    console.error('mr: MR_GH_BIN ignorata (serve il path assoluto di un file eseguibile esistente): si usa `gh`.');
+  }
+  return 'gh';
+}
+
 /** opzioni di execFileSync; `autenticazioneGh: true` salta il token di MR (solo per risolvere un nome) */
 export function ghEsegui(args, opzioni = {}) {
   const { autenticazioneGh, ...resto } = opzioni;
   const token = autenticazioneGh ? null : tokenPer(ownerDegliArgomenti(args));
   const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
-  return execFileSync(process.env.MR_GH_BIN || 'gh', args, { encoding: 'utf-8', ...resto, env });
+  return execFileSync(ghBinario(), args, { encoding: 'utf-8', ...resto, env });
 }
 
 /**
@@ -98,9 +133,18 @@ function is404(err) {
 }
 
 export class RemoteRepos {
-  constructor() {
+  /**
+   * @param {{ ammessi?: Iterable<string> }} opzioni - slug in elenco (remoti: di mr.repos.yaml, remote
+   *   dei repo locali noti): solo per questi si mostrano le righe di diff (R9). Fuori elenco: solo lo stato.
+   */
+  constructor(opzioni = {}) {
     this.branches = new Map();
     this.contents = new Map();
+    this.ammessi = new Set([...(opzioni.ammessi || [])].map((x) => String(x).toLowerCase()));
+  }
+
+  inElenco(slug) {
+    return this.ammessi.has(String(slug).toLowerCase());
   }
 
   defaultBranch(slug) {
@@ -154,7 +198,10 @@ export function evaluateRemoteRef(ref, remote) {
     ...(ref.verified ? { verified: ref.verified.commit } : {}),
     code_repo: `${ref.repo} (remoto)`,
   };
+  if (!slugValido(ref.repo)) return { ...base, status: 'unresolvable', level: 'n/a', note: `slug non valido, rifiutato (serve owner/repo con lettere, cifre, _ . -): ${String(ref.repo).replace(/[^\w./-]/g, '?').slice(0, 60)}` };
   if (ref.path.includes('*')) return { ...base, status: 'unresolvable', level: 'n/a', note: 'glob non supportati in remoto' };
+  const inElenco = typeof remote.inElenco === 'function' ? remote.inElenco(ref.repo) : true;
+  const soloStato = inElenco ? {} : { note: 'repo fuori elenco (remoti: di mr.repos.yaml): solo lo stato, niente righe di diff' };
   const branch = remote.defaultBranch(ref.repo);
   if (!branch) return { ...base, status: 'unresolvable', level: 'n/a', note: 'repo remoto non leggibile con gh (accesso o nome?)' };
   let head;
@@ -174,8 +221,10 @@ export function evaluateRemoteRef(ref, remote) {
     const symOld = findSymbol(old, ref.symbol, ref.path);
     if (symOld && normalizeBody(symOld.body) === normalizeBody(symHead.body)) return { ...base, status: 'ok', level };
     const diff = symOld ? lineDiff(normalizeBody(symOld.body), normalizeBody(symHead.body)) : ['@@ simbolo assente al commit verificato @@'];
+    if (!inElenco) return { ...base, status: 'drift', level, ...soloStato };
     return { ...base, status: 'drift', level, commits: remote.commitsTouching(ref.repo, ref.verified.commit, branch, ref.path), diff: truncate(diff) };
   }
   if (old === head) return { ...base, status: 'ok', level };
+  if (!inElenco) return { ...base, status: 'drift', level, ...soloStato };
   return { ...base, status: 'drift', level, commits: remote.commitsTouching(ref.repo, ref.verified.commit, branch, ref.path), diff: truncate(lineDiff(old, head)) };
 }

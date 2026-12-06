@@ -14,6 +14,10 @@
  *   codice:input-reference/* file e cartelle che non sono codice di questo repo (0.6-m): escono
  *                            dalla ricerca (claim, suggest-links, impact, coverage); un path
  *                            citato per intero resta trovato
+ *   indice:.claude/agents/*  solo per l'indice dei doc (0.6-z39, E): doc in cartelle col punto che
+ *                            entrano lo stesso nell'indice e in `trova` (mai nel giro)
+ *   indice-repo:/percorso    solo nell'allow-list centrale di arch (0.6-z39, E): un repo fuori da GL
+ *                            i cui doc entrano nell'indice sotto quel workspace (mai nel giro)
  * Un claim in allow-list ha esito `ignored`. Con `mr claims --ignore-file <path>` l'allow-list
  * si legge da un file esterno (per i piloti in sola lettura sui repo degli altri).
  */
@@ -37,8 +41,10 @@ export function parseIgnore(text) {
     .map((raw) => {
       const fonte = (raw.match(/\s#\s*(.*)$/) || [])[1]?.trim();
       const l = raw.replace(/\s+#.*$/, '').trim();
-      const m = l.match(/^(path|env|table|endpoint|command|symbol|identifier|doc|storico|esterno|codice|personali|registro):(.+)$/);
+      const m = l.match(/^(path|env|table|endpoint|command|symbol|identifier|doc|storico|esterno|codice|personali|registro|indice-repo|indice):(.+)$/);
       if (m && m[1] === 'esterno') return { kind: 'esterno', re: wildcardToRegex(m[2]), ...(fonte ? { fonte } : {}) };
+      // 0.6-z39 (E): `indice-repo:<percorso assoluto>` tiene anche il valore letterale
+      if (m && m[1] === 'indice-repo') return { kind: 'indice-repo', re: wildcardToRegex(m[2]), valore: m[2].trim() };
       return m ? { kind: m[1], re: wildcardToRegex(m[2]) } : { kind: null, re: wildcardToRegex(l) };
     })
     .filter((r) => r.re.source !== '^$');

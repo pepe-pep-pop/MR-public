@@ -107,6 +107,9 @@ doc e sezioni da ricontrollare:
 - claim: path che corrispondono a un file toccato (solo file, un nome nudo solo se unico nel repo); nomi (env, simboli) nelle righe cambiate; tabelle come testo esatto o nei file di schema; endpoint nelle righe cambiate.
 - **piste in più** (0.6-z30, dalla prova degli strumenti), in una sezione a parte e fuori dal conteggio «da ricontrollare»: `percorso:riga` (`src/app.ts:42`), link markdown al file (relativi al doc), path in una riga a forma di comando dentro un blocco di codice (non gli alberi di file), cartella citata che contiene il file (solo cartelle di al più 30 file), nome del file da solo (unico nel repo, o con il doc nella sua cartella o sopra; non `index`/`main`/`utils`…), cartella di un `index.*` citata col solo nome (`annullo-chiacchierata` per `…/annullo-chiacchierata/index.ts`). Nel JSON hanno `via: "riferimento"`.
   Dalla z34 anche i **nomi definiti dal file** citati nel doc tra backtick: funzioni e costanti esportate, funzioni di primo livello, `def`/`class` Python, `pub fn` Rust (almeno 5 lettere, non `handler`/`main`/`config`…); le **rotte** che il file registra (`app.get('/api/edizioni')`, almeno due segmenti, senza `*`), anche senza backtick; le **variabili d'ambiente** che legge (`process.env.X`, `Deno.env.get`, `os.environ`). Con un diff contano solo quelli nelle righe cambiate.
+  Dalla z39 (H), per un file intero (`mr impact <path>` di un `.js`/`.ts`), anche le rotte registrate dai file del repo che lo importano con un import relativo, un livello solo («rotta definita in `src/app.js`, che importa il file, citata»).
+  Dalla z39 (F) il markdown le mette **in ordine di forza**: prima, tutte, quelle con `percorso:riga`, link, comando, nome del file, nome o rotta definiti; poi le cartelle (al più 15, poi «e altri N»); i doc che citano solo una variabile d'ambiente letta dal file in una riga a parte, raggruppati per variabile. Nel JSON nulla cambia.
+  Non fatto (I): property e nomi letti dal file cercati nei registri `.tsv`. Le stringhe di un file sono centinaia e i registri stanno in altri repo (GL), raggiungibili solo dall'indice dei doc, che dei `.tsv` tiene l'intestazione: servirebbe leggere tutti i registri a ogni impact, con molto rumore. Resta `mr trova <property>`.
 
 **Repo contenitori** (0.6-z33): senza `--docs`, impact guarda anche i doc dei repo che contengono quello del
 codice, risalendo le cartelle: il contenitore di un submodule o di un repo annidato (es. `Simulatore IOS` per
@@ -257,6 +260,12 @@ lavora, non solo per chi mantiene i doc.
     con dati personali (`candidati/`, `studenti/`, `lead/`, `contatti/`, `export/`…, più le regole
     `personali:<glob>` del `mr.claims.ignore` o dell'allow-list centrale). Si leggono solo `.md`: mai
     CSV o export. Dalla z29 fuori anche i generati in `_out/` e `_output*/`, copie di doc che stanno altrove.
+  - **Cartelle col punto e repo fuori da GL** (0.6-z39, E): opt-in, solo per l'indice e `trova`, mai per il giro.
+    `indice:<glob>` (nel `mr.claims.ignore` del repo o nell'allow-list centrale) fa entrare i `.md` di cartelle
+    col punto che corrispondono (es. `indice:.claude/agents/*`); `node_modules`, `dist` e simili restano fuori.
+    `indice-repo:<percorso assoluto>`, solo nell'allow-list centrale di arch (`_arch/tool/mr-ignore/<slug>.ignore`),
+    aggiunge al workspace un repo git che sta fuori da GL: i suoi doc entrano nell'indice con lo stesso workspace.
+    Un percorso relativo, non git o di IUD non si usa e lo dice una nota.
   - **Registri `.tsv`** (0.6-z29): entrano solo se una regola `registro:<glob>` del `mr.claims.ignore` o
     dell'allow-list centrale li nomina, perché un `.tsv` qualunque può essere un export. Titolo = nome del file,
     type `registro`, riassunto = colonne dell'intestazione. `trova` li cerca anche nel testo e dà la riga,
@@ -334,6 +343,14 @@ segnalazioni con prova di deriva, le «Ancore in deriva» e la «Salute dei doc�
 frontmatter, «in PR aperte», vecchi, da aggiornare, sospesi. Opzioni e regole sono nell'intestazione
 del file e nella skill `mr-giro`.
 
+**Elenchi di esclusione e file saltati** (0.6-z40, R12 e R13): il giro conta le righe di ogni elenco che
+toglie segnalazioni, cioè i `<workspace>.ignore` dell'allow-list centrale (`--ignore-dir`) e i
+`mr.claims.ignore` dei repo, in totale e per tipo (`identifier`, `path`, `doc`…). Il numero sta in testa al
+report e nella sezione «Elenchi di esclusione» (a conteggio separato): chi può scrivere in quei file può
+nascondere una segnalazione, e un elenco che cresce di colpo si guarda confrontando i conteggi dei report
+(la nota «cresciuto da N» non c'è: manca un riferimento salvato). Nella stessa sezione, i file oltre 5 MB
+saltati (repo e path).
+
 **Falsi positivi in meno** (0.6-z37, dal giro 7; i conteggi cambiano rispetto alla z36):
 - **Nomi in altri repo** (fix 1 e 2): prima di dichiarare «causato da», il nome si cerca a origin/<default> degli
   altri repo dell'indice, solo nei file di codice (fuori doc, `.tsv`/`.csv`/`.txt`, test, fixture, report, archivi,
@@ -354,12 +371,30 @@ del file e nella skill `mr-giro`.
   intera costava 3 volte tanto su un repo grande); un nome che al commit padre c'era solo in file di test o
   fixture non è prova di deriva.
 
+**Falsi positivi in meno** (0.6-z39, dal giro 8; i conteggi cambiano rispetto alla z38):
+- **Archivi degli hof** (fix 1): `**/hof-archivio/**` è storico sempre, anche con status `active` copiato dalla
+  testa dell'hof (regola del 24/11): fuori dal giro e da `mr vivi`, storico nell'indice e in `trova`.
+- **Causa da un altro repo** (fix 2): per un doc di un repo che contiene altri repo (annidati, non con
+  `mr.repos.yaml`), la causa si cerca nel repo del doc e nei soli annidati che il doc nomina (nome della cartella
+  del repo). Se la causa viene da un repo che non è il primo, la riga lo dice: `causato da <sha> <data> (repo x)`.
+- **Mai nel codice** (fix 3): un nome conta nel codice solo in una riga di codice di un file che non è test o
+  fixture; le righe di commento non contano. Se nessun commit di `git log -S` lo tocca così, il claim va in
+  appendice con «mai nel codice di <repo>: c'è solo in doc, test, fixture o commenti», non «nessuna prova».
+- **Rimozione detta altrove** (fix 4, `lib/rimozione.mjs`): titolo del doc con «ritirata», «dismessa», «non
+  attiva»; titolo della sezione con «ritirata» o «Cosa faceva»; paragrafo dopo con «… qui sopra vale solo come
+  storia»; un'altra riga con lo stesso nome (per un path anche il nome del file o una sua cartella di almeno 6
+  caratteri) e «Fatto», «tolto», «rimosso», «andato via», «→ 404»; «`x` non si legge più» nella stessa frase.
+- **Spostato in** (fix 5): per un path con causa, se il commit lo ha rinominato e il path nuovo c'è, oppure se lo
+  stesso nome di file è unico negli altri repo dell'indice o nella cartella `_archivio` dei workspace, la riga dice
+  «spostato in `<path>`» invece di «non trovato». Resta una segnalazione.
+
 ## Più repo: `--code-repo` e `mr.repos.yaml` (R10)
 
 ```yaml
 # mr.repos.yaml, nella root del repo dei doc (oppure --repos-file <f>)
 repos:                         # nome → path locale, relativo alla root del repo dei doc
   app-web: apps/app-web
+remoti: [acme/backend]         # 0.6-z40: repo GitHub non locali di cui `scan --remote` mostra le righe di diff
 map:                           # vale la PRIMA regola che corrisponde al path del doc
   - docs: "_arch/segnalazioni/workspace/app-web/**"
     repos: [app-web, self]       # self = il repo dei doc
@@ -374,6 +409,13 @@ cartella. Un doc senza regola usa solo il proprio repo. Precedenza: `--code-repo
 I link con `repo: owner/nome` senza un repo locale corrispondente si leggono da GitHub con
 `gh api`: solo GET (`repos`, `contents`, `compare`), solo con `--remote`, mai clone. Esiti come R3
 tranne `moved`; livelli `remote-*`. Con un token di MR in sola lettura, `gh` usa quello (vedi Sicurezza).
+
+Dalla 0.6-z40 (R9) lo slug è un dato del doc, quindi si controlla: vale solo se rispetta
+`^[\w.-]+/[\w.-]+$` (e nessuna delle due parti è `.` o `..`); altrimenti il link è `unresolvable` con la nota
+«slug non valido, rifiutato» e `gh` non viene chiamato. Le righe di diff (fino a 40, redatte) si mostrano solo per
+i repo in elenco: la lista `remoti: [owner/repo]` di `mr.repos.yaml` (o `--repos-file`) e i remote `origin` dei
+repo locali noti. Per uno slug valido ma fuori elenco si dà solo lo stato (`ok`, `drift`, `missing`), senza
+diff né commit, con la nota «repo fuori elenco».
 
 ### `--code-repo` (R10 minimo, 0.6-b)
 
@@ -411,6 +453,17 @@ Dalla 0.6-z37 anche un doc o una sezione che si dichiara superato nel testo (`> 
   e una scrittura innocua deve fallire. MR non stampa mai il valore. Non va messo nel profilo della
   shell né nei settings: toglierebbe a `gh` i permessi di scrittura in tutte le sessioni.
   `MR_GH_PORTACHIAVI=no` spegne il portachiavi.
+- `MR_GH_BIN` (0.6-z40, R14): sostituisce `gh` solo se è il path assoluto di un file eseguibile
+  esistente (serve ai test, senza rete). Altrimenti si usa `gh` e una riga su stderr avvisa che la
+  variabile è stata ignorata.
+- File enormi (0.6-z40, R13): i file oltre 5 MB (`MAX_FILE_BYTES` in `lib/repo.mjs`) non si leggono,
+  né dal working tree né a un commit (`git cat-file`, `git show`): si saltano, una riga su stderr dice
+  quale, e il giro li riporta (conteggio e path) nella sezione «Elenchi di esclusione». I `maxBuffer` di
+  git sono scesi a 64-256 MB. `MR_MAX_FILE_BYTES` (intero positivo) abbassa il limite e serve solo ai test.
+- Verifica del rilascio (0.6-z40, R6): `node tools/mr/verifica-rilascio.mjs <tag> <sha> [--dir <repo>]`
+  controlla, solo con `git rev-parse` (niente fetch né checkout), che `~/.mr/rilascio` sia in detached HEAD
+  sul commit del tag e che il commit del tag sia lo sha annotato nella riga di posta del rilascio. Exit 0 =
+  «Risultato: OK», 1 = non torna, 2 = uso sbagliato. Il passo sta in `docs/rilascio.md`, «Prova».
 - Repo spostati su GitHub (0.6-z16): se `origin` punta ancora al nome vecchio di un repo trasferito o
   rinominato, GitHub reindirizza, ma il token del vecchio owner non vede il repo nel nuovo. Il giro
   chiede il nome attuale (solo `full_name`, con l'autenticazione di `gh`), rilegge le PR con il token
@@ -437,7 +490,7 @@ Dalla 0.6-z37 anche un doc o una sezione che si dichiara superato nel testo (`> 
 `mr.claims.ignore` nella root del repo dei doc, oppure `--ignore-file`. Righe: testo esatto,
 glob con `*`, `tipo:pattern` (es. `env:VITE_*`), `doc:<glob>`, `storico:<glob>`, `codice:<glob>`,
 `personali:<glob>` (cartelle con dati personali, fuori dall'indice dei doc, 0.6-z17), `registro:<glob>` (registri `.tsv`
-da mettere nell'indice dei doc, 0.6-z29). Nel doc,
+da mettere nell'indice dei doc, 0.6-z29), `indice:<glob>` e `indice-repo:<percorso>` (solo indice dei doc, 0.6-z39). Nel doc,
 `<!-- mr:ignore-claim -->` esclude la riga.
 
 ## Prestazioni (N5)

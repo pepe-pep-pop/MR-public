@@ -289,6 +289,42 @@ export function findImpacted(docRepo, docRels, codeRepo, touched, newRev, rules 
     }
     return defCache.get(t.path);
   };
+  // 0.6-z39 (H): rotte definite nei file del repo che importano il file toccato (un livello), solo per un
+  // file intero (`mr impact <path>`): la rotta sta in app.js, la logica in api.js
+  const impCache = new Map();
+  const rotteDaImport = (t) => {
+    if (!t.whole || t.deleted) return [];
+    if (!impCache.has(t.path)) {
+      const out = [];
+      const senzaExt = (p) => p.replace(/\.(m?[jt]sx?|cjs|cts)$/, '').replace(/\/index$/, '');
+      const io = senzaExt(t.path);
+      const base = io.split('/').pop();
+      if (base.length >= 3 && /\.(m?[jt]sx?|cjs|cts)$/.test(t.path)) {
+        let cand = [];
+        try {
+          cand = [...new Set(codeRepo.grepMatches([base], { fixed: true }).map((h) => h.path))].filter((p) => p !== t.path && /\.(m?[jt]sx?|cjs|cts)$/.test(p)).slice(0, 200);
+        } catch {
+          cand = [];
+        }
+        for (const p of cand) {
+          const c = newContent(p);
+          if (c === null) continue;
+          const dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+          const importa = [...c.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)].some((m) => {
+            const parti = [];
+            for (const sg of ((dir ? dir + '/' : '') + m[1]).split('/')) {
+              if (sg === '..') parti.pop(); else if (sg && sg !== '.') parti.push(sg);
+            }
+            return senzaExt(parti.join('/')) === io;
+          });
+          if (!importa) continue;
+          for (const r of nomiDefiniti(c).rotte) out.push([r, p]);
+        }
+      }
+      impCache.set(t.path, out);
+    }
+    return impCache.get(t.path);
+  };
   const sotto = new Map();
   const fileSotto = (dir) => {
     if (!sotto.has(dir)) sotto.set(dir, codeRepo.listFiles().filter((f) => f.startsWith(dir + '/')).length);
@@ -385,15 +421,18 @@ export function findImpacted(docRepo, docRels, codeRepo, touched, newRev, rules 
         const spans = [...l.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
         for (const t of touchedList) {
           if (t.deleted || seen.has(`${k + 1}|${t.path}`)) continue;
-          const d = definiti(t);
-          if (!d) continue;
+          const d = definiti(t) || { nomi: new Set(), env: new Set(), rotte: new Set() };
+          const imp = rotteDaImport(t);
+          if (!d.nomi.size && !d.env.size && !d.rotte.size && !imp.length) continue;
           let hit = null;
           for (const sp of spans) {
             const nome = sp.replace(/\(\)?$/, '').replace(/^.*\./, '');
             if (d.nomi.has(nome)) { hit = [sp, 'nome definito nel file citato']; break; }
             if (d.env.has(sp)) { hit = [sp, 'variabile d\'ambiente letta dal file citata']; break; }
           }
-          if (!hit) for (const r of d.rotte) if (new RegExp(`(^|[\\s\`'"(])${r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:\\w+|\\\[[^\\]]+\\\]/g, '[^\\s/`]+')}(?=$|[\\s\`'")?/#,.:;])`).test(l)) { hit = [r, 'rotta definita nel file citata']; break; }
+          const rottaIn = (r) => new RegExp(`(^|[\\s\`'"(])${r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:\\w+|\\\[[^\\]]+\\\]/g, '[^\\s/`]+')}(?=$|[\\s\`'")?/#,.:;])`).test(l);
+          if (!hit) for (const r of d.rotte) if (rottaIn(r)) { hit = [r, 'rotta definita nel file citata']; break; }
+          if (!hit) for (const [r, da] of imp) if (rottaIn(r)) { hit = [r, `rotta definita in ${da}, che importa il file, citata`]; break; }
           if (!hit) continue;
           seen.add(`${k + 1}|${t.path}`);
           push({ line: k + 1, section: sez, via: 'riferimento', ref: hit[0], touched: t.path, reason: hit[1] });

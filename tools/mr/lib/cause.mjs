@@ -17,6 +17,14 @@
  * Dalla 0.6-z37 la presenza al padre non conta nei file di test e fixture (TEST_FILE).
  * Si guardano al massimo MAX_CANDIDATES commit per claim. Nessun contenuto esce: solo hash e data.
  *
+ * 0.6-z39 (fix 3 del giro 8): un nome conta «nel codice» solo in una riga di codice di un file che non è
+ * test né fixture: le righe di commento (`// … otp_expired di GoTrue …`) non contano. Se nessun commit di
+ * `git log -S` tocca il nome in una riga di codice, il nome non è mai stato nel codice del repo (vive in un
+ * sistema esterno, in un payload, nel frontmatter): `maiNelCodice` lo dice, e il giro lo mette in
+ * appendice con questo motivo invece di «nessuna prova che sia esistito».
+ * 0.6-z39 (fix 5): per un path cancellato o rinominato, `destinazione` dà il path nuovo se il commit lo
+ * ha rinominato e il path nuovo c'è alla versione letta.
+ *
  * Tempi (0.6-z4): nel giro questa prova è l'80% del tempo (239 s su 338). Due correzioni:
  *   - `git log` si ferma alle prime MAX_CANDIDATES candidate (--max-count): le altre non si guardano;
  *   - la prova si ricorda per repo, commit, tipo e nome: lo stesso nome citato da più doc si prova una volta.
@@ -31,14 +39,49 @@ const MAX_CANDIDATES_S = 20; // candidate di -S per i nomi, prima del filtro a p
 const NOT_DOCS = ['.', ':(exclude,glob)**/*.md', ':(exclude,glob)**/*.mdx'];
 
 function log(repo, args, max = MAX_CANDIDATES) {
+  return logONull(repo, args, max) || [];
+}
+
+/** come log, ma null se git non risponde (per distinguere «nessun commit» da «non so») */
+function logONull(repo, args, max = MAX_CANDIDATES) {
   try {
     return repo.git(['log', `--max-count=${max}`, '--format=%h|%as', ...args]).split('\n').filter(Boolean).map((l) => {
       const [hash, date] = l.split('|');
       return { hash, date };
     });
   } catch {
-    return [];
+    return null;
   }
+}
+
+/**
+ * la riga cita il nome solo in un commento? (0.6-z39) Riga di commento intera (`//`, `#`, `/*`, `*`, `-- `,
+ * `<!--`, docstring) o commento in coda (` // …`, ` # …`, ` -- …`) con il nome solo dopo il segno.
+ */
+export function soloInCommento(line, re) {
+  const t = line.trim();
+  if (/^(\/\/|#(?!include\b|!)|\/\*|\*|--\s|<!--|"{3}|'{3})/.test(t)) return true;
+  const cut = line.search(/\s(\/\/|#\s|--\s|\/\*)/);
+  return cut >= 0 && !re.test(line.slice(0, cut));
+}
+
+/** il diff del commit tocca il nome in una riga di codice (non commento) di un file che non è test o fixture? */
+function diffToccaNelCodice(repo, hash, specs, re) {
+  let diff;
+  try {
+    diff = repo.git(['show', '--format=', '--unified=0', '--no-color', hash, '--', ...specs]);
+  } catch {
+    return false;
+  }
+  let file = '';
+  for (const l of diff.split('\n')) {
+    if (l.startsWith('diff --git ')) { file = (l.match(/ b\/(.+)$/) || [])[1] || ''; continue; }
+    if (/^(\+\+\+|---) /.test(l) || !/^[+-]/.test(l)) continue;
+    const c = l.slice(1);
+    if (TEST_FILE.test(file) || !re.test(c) || soloInCommento(c, re)) continue;
+    return true;
+  }
+  return false;
 }
 
 function present(repo, rev, test) {
@@ -106,14 +149,54 @@ function firstRemoval(repo, candidates, test) {
  * @returns {{hash: string, date: string}|null}
  */
 const CACHE = new Map();
+const MAI = new Set(); // chiavi di CACHE dei nomi mai stati in una riga di codice (0.6-z39)
+
+function chiave(repo, r) {
+  return [repo.root, repo.rev || 'HEAD', (repo.codeExcludes || []).map(String).join(','), r.kind, r.key, r.kind === 'command' ? r.claim : ''].join('\0');
+}
 
 export function verifiedCause(repo, r) {
-  const k = [repo.root, repo.rev || 'HEAD', (repo.codeExcludes || []).map(String).join(','), r.kind, r.key, r.kind === 'command' ? r.claim : ''].join('\0');
-  if (!CACHE.has(k)) CACHE.set(k, verifiedCauseSenzaCache(repo, r));
+  const k = chiave(repo, r);
+  if (!CACHE.has(k)) CACHE.set(k, verifiedCauseSenzaCache(repo, r, k));
   return CACHE.get(k);
 }
 
-function verifiedCauseSenzaCache(repo, r) {
+/**
+ * il nome (env, identifier, symbol, table) non è mai stato in una riga di codice del repo? (0.6-z39)
+ * Vero solo se `git log -S` ha risposto e nessun suo commit tocca il nome nel codice (fuori da doc, test,
+ * fixture e commenti).
+ */
+export function maiNelCodice(repo, r) {
+  const k = chiave(repo, r);
+  if (!CACHE.has(k)) verifiedCause(repo, r);
+  return MAI.has(k);
+}
+
+/**
+ * path nuovo di un file rinominato dal commit della causa, se c'è alla versione letta (0.6-z39, fix 5)
+ * @returns {string|null}
+ */
+export function destinazione(repo, r, causa) {
+  if (r.kind !== 'path' || !causa) return null;
+  const clean = r.key.replace(/^\.\//, '').replace(/\/+$/, '');
+  let out;
+  let files;
+  try {
+    out = repo.git(['show', '-M', '--name-status', '--format=', causa.hash]);
+    files = new Set(new RepoView(repo.root, repo.rev || null).listFiles());
+  } catch {
+    return null;
+  }
+  for (const l of out.split('\n')) {
+    const [st, da, a] = l.split('\t');
+    if (!/^R\d*$/.test(st || '') || !a) continue;
+    if (da !== clean && !da.endsWith('/' + clean)) continue;
+    if (files.has(a)) return a;
+  }
+  return null;
+}
+
+function verifiedCauseSenzaCache(repo, r, k = null) {
   const head = repo.rev || 'HEAD';
   if (r.kind === 'path') {
     const clean = r.key.replace(/^\.\//, '').replace(/\/+$/, '');
@@ -155,14 +238,14 @@ function verifiedCauseSenzaCache(repo, r) {
   // -G con il nome come parola costa 3 volte -S su un repo grande (giro 7: 13 minuti invece di 7): si tiene
   // -S, che conta anche le sottostringhe, si prendono più candidate e si tengono solo i commit il cui diff
   // tocca il nome come parola intera
+  // 0.6-z39: conta solo un diff che tocca il nome in una riga di codice (non commento) fuori da test e fixture
   const re = new RegExp(parolaIntera(key), 'm');
-  const cands = log(repo, ['-S', key, head, '--', ...specs], MAX_CANDIDATES_S).filter((c) => {
-    try {
-      const diff = repo.git(['show', '--format=', '--unified=0', '--no-color', c.hash, '--', ...specs]);
-      return diff.split('\n').some((l) => /^[+-](?![+-]{2} )/.test(l) && re.test(l.slice(1)));
-    } catch {
-      return false;
-    }
-  });
+  const grezze = logONull(repo, ['-S', key, head, '--', ...specs], MAX_CANDIDATES_S);
+  if (grezze === null) return null;
+  const cands = grezze.filter((c) => diffToccaNelCodice(repo, c.hash, specs, re));
+  if (!cands.length) {
+    if (k) MAI.add(k);
+    return null;
+  }
   return firstRemoval(repo, cands, test);
 }

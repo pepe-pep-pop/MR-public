@@ -181,6 +181,16 @@ export const ancoraToccata = (i) => viaLink(i) && !/simbolo no/.test(i.reason);
 /** 0.6-z30 (F6): voce che viene solo da un riferimento debole (path:riga, link, cartella, nome del file) */
 export const viaRiferimento = (i) => i.via === 'riferimento';
 
+/**
+ * forza di una pista (0.6-z39, F): 1 = path:riga, link markdown, comando, nome del file, nome o rotta
+ * definiti nel file; 2 = cartella; 3 = solo una variabile d'ambiente letta dal file
+ */
+export function forzaPista(reason) {
+  if (/variabile d'ambiente/.test(reason)) return 3;
+  if (/^cartella/.test(reason)) return 2;
+  return 1;
+}
+
 export function impactToMarkdown(meta, items) {
   const L = [`# Impatto — ${meta.target} (${meta.code_repo})`, '', NON_BLOCCA, ''];
   // i doc citati solo da riferimenti deboli sono piste, a parte: non entrano in «da ricontrollare»
@@ -219,11 +229,27 @@ export function impactToMarkdown(meta, items) {
   }
   if (pisteDoc.length) {
     L.push('## Piste in più (riferimenti deboli)', '', 'Doc che citano il file solo con `percorso:riga`, un link markdown, un comando in un blocco di codice, la cartella che lo contiene, il nome del file o la cartella di un `index.*`. Da guardare se la modifica cambia quello che descrivono.', '');
-    for (const d of pisteDoc.slice(0, 15)) {
+    // 0.6-z39 (F): in ordine di forza. Prima path:riga, link, comandi, nome del file, nomi e rotte definiti
+    // (tutti, mai dietro «e altri N»); poi le cartelle (al più 15); i doc che citano solo variabili
+    // d'ambiente lette dal file in una riga a parte, raggruppati per variabile
+    const perDoc = pisteDoc.map((d) => {
       const is = piste.filter((i) => i.doc === d);
-      L.push(`- \`${cell(d)}\` — riga ${is.map((i) => i.line).slice(0, 3).join(', ')}${is.length > 3 ? '…' : ''} (${[...new Set(is.map((i) => i.reason))].join('; ')})`);
+      return { d, is, forza: Math.min(...is.map((i) => forzaPista(i.reason))) };
+    });
+    const riga = ({ d, is }) => `- \`${cell(d)}\` — riga ${is.map((i) => i.line).slice(0, 3).join(', ')}${is.length > 3 ? '…' : ''} (${[...new Set(is.map((i) => i.reason))].join('; ')})`;
+    for (const x of perDoc.filter((x) => x.forza === 1)) L.push(riga(x));
+    const cartelle = perDoc.filter((x) => x.forza === 2);
+    for (const x of cartelle.slice(0, 15)) L.push(riga(x));
+    if (cartelle.length > 15) L.push(`- e altri ${cartelle.length - 15} doc che citano solo la cartella (\`--format json\` per l'elenco)`);
+    const soloEnv = perDoc.filter((x) => x.forza === 3);
+    if (soloEnv.length) {
+      const perVar = new Map();
+      for (const { d, is } of soloEnv) for (const i of is) {
+        if (!perVar.has(i.ref)) perVar.set(i.ref, new Set());
+        perVar.get(i.ref).add(d);
+      }
+      L.push(`- variabili d'ambiente lette dal file (${soloEnv.length} doc): ${[...perVar].map(([v, ds]) => `\`${cell(v)}\` (${[...ds].slice(0, 3).map((d) => `\`${cell(d)}\``).join(', ')}${ds.size > 3 ? ` e altri ${ds.size - 3}` : ''})`).join(', ')}`);
     }
-    if (pisteDoc.length > 15) L.push(`- e altri ${pisteDoc.length - 15} doc (\`--format json\` per l'elenco)`);
     L.push('');
   }
   const hist = [...new Set(items.filter((i) => i.historical).map((i) => i.doc))];

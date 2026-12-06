@@ -440,6 +440,33 @@ test('uso.mjs (0.6-z20): chi-sa-cosa, ricerche vuote, doc aperto dopo; per giorn
   assert(out.split('\n')[0] === 'giorno\tprogetto\ttrova\ttrova_vuote\ttrova_doc_aperto\tchi_sa_cosa\timpact\ttotale' && /\tapp-web\t3\t1\t1\t1\t0\t3/.test(out) && !out.includes('deploy'), out);
 });
 
+test('0.6-z39: hof-archivio/ storico; indice:<glob> per le cartelle col punto; indice-repo: per un repo fuori', () => {
+  const b2 = realpathSync(mkdtempSync(join(tmpdir(), 'mr-indice-z39-')));
+  const terzo = join(b2, 'ws', 'terzo');
+  write(terzo, 'doc/hof-archivio/2026-11.md', `${FM('terzo/hof', 'Testa vecchia di un hof')}Testo.\n`);
+  write(terzo, 'doc/guida.md', `${FM('terzo/guida', 'Guida del terzo')}Testo.\n`);
+  write(terzo, '.claude/agents/agente-prova.md', '# Agente di prova\n\nIstruzioni.\n');
+  write(terzo, '.nascosta/nota.md', '# Nota nascosta\n');
+  const fuori = join(b2, 'altrove', 'repo-fuori');
+  write(fuori, 'README.md', '# Repo fuori dalla cartella\n\nFix finto.\n');
+  for (const r of [terzo, fuori]) {
+    execFileSync('git', ['init', '-q', r]);
+    execFileSync('git', ['-C', r, 'add', '-A']);
+    execFileSync('git', ['-C', r, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'doc']);
+  }
+  write(b2, 'cen/terzo.ignore', `indice:.claude/agents/*\nindice-repo:${fuori}\nindice-repo:relativo/non-valido\n`);
+  write(b2, 'segnalazioni/indice.md', ['| slug | gruppo | path | note |', '|---|---|---|---|', `| \`terzo\` | software | \`${terzo}\` | — |`, ''].join('\n'));
+  const dir2 = join(b2, 'indice-doc');
+  const r = spawnSync(process.execPath, [MR, 'indice', '--indice', join(b2, 'segnalazioni/indice.md'), '--ignore-dir', join(b2, 'cen'), '--write'], { cwd: b2, encoding: 'utf-8', env: { ...process.env, MR_INDICE_DIR: dir2 } });
+  assert(r.status === 0, `exit ${r.status}: ${r.stderr}`);
+  const v = fromTsv(readFileSync(join(dir2, 'INDICE_DOC.tsv'), 'utf-8'));
+  const st = Object.fromEntries(v.map((x) => [x.percorso.slice(b2.length + 1), x.stato]));
+  assert(st['ws/terzo/doc/hof-archivio/2026-11.md'] === 'storico' && st['ws/terzo/doc/guida.md'] === 'vivo', JSON.stringify(st));
+  assert(st['ws/terzo/.claude/agents/agente-prova.md'] === 'vivo' && !('ws/terzo/.nascosta/nota.md' in st), JSON.stringify(st));
+  assert(st['altrove/repo-fuori/README.md'] === 'vivo' && v.find((x) => x.percorso.endsWith('repo-fuori/README.md')).workspace === 'terzo', JSON.stringify(st));
+  assert(/indice-repo relativo\/non-valido non usato/.test(r.stdout + r.stderr), r.stdout);
+});
+
 const ok = results.filter(Boolean).length;
 console.log(`\nRisultato: ${ok}/${results.length} PASS\n`);
 process.exitCode = ok === results.length ? 0 : 1;

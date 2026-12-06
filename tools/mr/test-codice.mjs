@@ -10,6 +10,7 @@
  * Invocazione: node tools/mr/test-codice.mjs   (exit 0 = tutti pass)
  */
 
+import { impactToMarkdown } from './lib/report.mjs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -406,6 +407,32 @@ test('impact (0.6-w): un nome conta solo se cambia proprio lui nel diff, non se 
   const m = JSON.parse(run(root, 'impact', 'HEAD', '--format', 'json').out);
   const r2 = m.items.filter((i) => i.doc === 'docs/db.md').map((i) => i.ref).sort();
   assert(JSON.stringify(r2) === JSON.stringify(['aggiornata_il']), `vicino alla modifica: ${JSON.stringify(r2)}`);
+});
+
+test('impact (0.6-z39, H): rotta definita in un file che importa quello toccato (un livello) → pista', () => {
+  write(root, 'web/src/api.js', 'export function elencoCorsi(req, res) { res.json([]); }\n');
+  write(root, 'web/src/app.js', "import { elencoCorsi } from './api.js';\napp.get('/api/corsi/elenco', elencoCorsi);\n");
+  write(root, 'docs/corsi.md', '# Corsi\n\nIl portale chiama `GET /api/corsi/elenco`.\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'corsi');
+  const j = JSON.parse(run(root, 'impact', 'web/src/api.js', '--format', 'json').out);
+  const p = j.items.filter((i) => i.doc === 'docs/corsi.md');
+  assert(p.length === 1 && p[0].reason === 'rotta definita in web/src/app.js, che importa il file, citata' && p[0].line === 3, JSON.stringify(p));
+});
+
+test('impact (0.6-z39, F): piste in ordine di forza, variabili d\'ambiente in una riga a parte, nessun doc forte dietro «e altri N»', () => {
+  const items = [];
+  for (let i = 0; i < 20; i++) items.push({ doc: `docs/env-${String(i).padStart(2, '0')}.md`, line: 2, section: '', via: 'riferimento', ref: i % 2 ? 'CHIAVE_UNO' : 'CHIAVE_DUE', touched: 'src/x.ts', reason: 'variabile d\'ambiente letta dal file citata' });
+  for (let i = 0; i < 18; i++) items.push({ doc: `docs/cart-${String(i).padStart(2, '0')}.md`, line: 3, section: '', via: 'riferimento', ref: 'src/lib/', touched: 'src/x.ts', reason: 'cartella citata: contiene il file' });
+  items.push({ doc: 'docs/zz-forte.md', line: 9, section: '', via: 'riferimento', ref: 'x.ts:12', touched: 'src/x.ts', reason: 'path:riga citato' });
+  const md = impactToMarkdown({ target: 'src/x.ts', code_repo: 'r', docs_repo: 'r', touched_files: ['src/x.ts'], docs: 39 }, items);
+  const sez = md.slice(md.indexOf('## Piste in più'));
+  const righe = sez.split('\n').filter((l) => l.startsWith('- '));
+  assert(righe[0].includes('docs/zz-forte.md'), righe[0]);
+  assert(righe.filter((l) => l.includes('docs/cart-')).length === 15 && righe.some((l) => /e altri 3 doc che citano solo la cartella/.test(l)), sez);
+  const env = righe.find((l) => l.startsWith('- variabili d\'ambiente lette dal file (20 doc)'));
+  assert(env && /`CHIAVE_DUE` \(`docs\/env-00\.md`, `docs\/env-02\.md`, `docs\/env-04\.md` e altri 7\)/.test(env), env);
+  assert(!righe.some((l) => /^- `docs\/env-/.test(l)), 'doc delle variabili uno per riga');
 });
 
 rmSync(root, { recursive: true, force: true });

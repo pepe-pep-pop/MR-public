@@ -6,7 +6,7 @@
  */
 
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, chmodSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,8 +79,14 @@ test('senza --remote: i link a repo non locali restano unresolvable, nessuna chi
   assert(!existsSync(LOG), 'gh chiamato senza --remote');
 });
 
+const { slugValido, ghBinario } = await import('./lib/remote.mjs');
+
+// 0.6-z40 (R9): le righe di diff solo per i repo in elenco (`remoti:` della mappa)
+const ELENCO = join(base, 'remoti.yaml');
+writeFileSync(ELENCO, 'remoti: [Acme/Remoto]\n');
+
 test('--remote: ok, drift ridotto al simbolo, missing, unresolvable, unverified', () => {
-  const j = JSON.parse(run('scan', 'nota.md', '--format', 'json', '--remote').out);
+  const j = JSON.parse(run('scan', 'nota.md', '--format', 'json', '--remote', '--repos-file', ELENCO).out);
   const st = j.refs.map((r) => `${r.path}#${r.symbol || ''}@${r.verified || '-'}:${r.status}/${r.level}`);
   const want = [
     'src/a.ts#f@1111111:drift/remote-regex',
@@ -95,6 +101,70 @@ test('--remote: ok, drift ridotto al simbolo, missing, unresolvable, unverified'
   const f = j.refs[0];
   assert(f.diff.includes('-  return 1;') && f.diff.includes('+  return 2;') && !f.diff.join('\n').includes('return 9'), `diff: ${f.diff}`);
   assert(f.commits.length === 1 && f.commits[0].hash === 'abcd1234' && f.code_repo === 'acme/remoto (remoto)', JSON.stringify(f));
+});
+
+test('R9: repo fuori elenco: solo lo stato, niente righe di diff né commit, con la nota', () => {
+  const j = JSON.parse(run('scan', 'nota.md', '--format', 'json', '--remote').out); // nessuna mappa: elenco vuoto
+  const f = j.refs[0];
+  assert(f.status === 'drift' && f.level === 'remote-regex', JSON.stringify(f));
+  assert(!f.diff && !f.commits && /fuori elenco/.test(f.note), JSON.stringify(f));
+  assert(j.refs[1].status === 'ok' && j.refs[3].status === 'missing', 'gli stati restano');
+  const md = run('scan', 'nota.md', '--remote').out;
+  assert(/fuori elenco/.test(md) && !/return 2;/.test(md), 'il report dice fuori elenco e non ha righe di diff');
+});
+
+test('R9: uno slug non valido è rifiutato con una nota, e gh non lo vede mai', () => {
+  const doc2 = join(base, 'docs2');
+  mkdirSync(doc2);
+  execFileSync('git', ['init', '-q', doc2]);
+  write(doc2, 'n.md', `---
+code_refs:
+  - { path: src/a.ts, repo: "acme/remoto/../../orgs/x", verified: { commit: '1111111' } }
+  - { path: src/a.ts, repo: "../remoto", verified: { commit: '1111111' } }
+  - { path: src/a.ts, repo: "acme/re moto", verified: { commit: '1111111' } }
+  - { path: src/a.ts, repo: "acme/..", verified: { commit: '1111111' } }
+---
+# N
+`);
+  execFileSync('git', ['-C', doc2, 'add', '-A']);
+  const prima = existsSync(LOG) ? readFileSync(LOG, 'utf-8') : '';
+  const r = spawnSync(process.execPath, [MR, 'scan', 'n.md', '--format', 'json', '--remote', '--repos-file', ELENCO], { cwd: doc2, encoding: 'utf-8', env });
+  const j = JSON.parse(r.stdout);
+  assert(j.refs.length === 4 && j.refs.every((x) => x.status === 'unresolvable' && /slug non valido, rifiutato/.test(x.note)), JSON.stringify(j.refs));
+  const dopo = existsSync(LOG) ? readFileSync(LOG, 'utf-8') : '';
+  assert(dopo === prima, `gh chiamato con uno slug non valido: ${dopo.slice(prima.length)}`);
+});
+
+test('R9: slugValido e ghBinario (R14), unit', () => {
+  for (const ok of ['acme/remoto', 'A-b.c/d_e.f']) assert(slugValido(ok), ok);
+  for (const no of ['acme', 'acme/', '/x', 'a/b/c', 'a b/c', '../x', 'a/..', 'a/.', 'a/b?x=1', 'a/b\n', '', null, undefined]) assert(!slugValido(no), String(no));
+  const orig = console.error;
+  const avvisi = [];
+  console.error = (m) => avvisi.push(m);
+  try {
+    assert(ghBinario({}) === 'gh' && ghBinario({ MR_GH_BIN: '' }) === 'gh', 'senza variabile: gh');
+    assert(ghBinario({ MR_GH_BIN: fake }) === fake, 'path assoluto eseguibile: accettato');
+    assert(avvisi.length === 0, `nessun avviso per un valore valido: ${avvisi}`);
+    assert(ghBinario({ MR_GH_BIN: 'gh-finto.cjs' }) === 'gh', 'relativo: rifiutato');
+    assert(avvisi.length === 1 && /MR_GH_BIN ignorata/.test(avvisi[0]), `avviso: ${avvisi}`);
+    assert(ghBinario({ MR_GH_BIN: join(base, 'non-esiste') }) === 'gh', 'inesistente: rifiutato');
+    const nonEseg = join(base, 'non-eseguibile.sh');
+    writeFileSync(nonEseg, '#!/bin/sh\n');
+    chmodSync(nonEseg, 0o644);
+    assert(ghBinario({ MR_GH_BIN: nonEseg }) === 'gh', 'non eseguibile: rifiutato');
+    assert(ghBinario({ MR_GH_BIN: base }) === 'gh', 'cartella: rifiutata');
+  } finally { console.error = orig; }
+});
+
+test('R14: MR_GH_BIN relativo o inesistente nel processo vero: avviso su stderr e si usa gh (PATH finto vuoto, nessuna rete)', () => {
+  const vuoto = join(base, 'bin-vuoto');
+  mkdirSync(vuoto);
+  const git = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf-8' }).trim();
+  symlinkSync(git, join(vuoto, 'git')); // solo git: gh non c'è, quindi un avviso e nessuna rete
+  const r = spawnSync(process.execPath, [MR, 'scan', 'nota.md', '--format', 'json', '--remote'], { cwd: docs, encoding: 'utf-8', env: { ...env, MR_GH_BIN: 'gh-finto.cjs', PATH: vuoto } });
+  assert(/MR_GH_BIN ignorata/.test(r.stderr), r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert(j.refs.every((x) => x.status === 'unresolvable'), 'senza gh, tutto unresolvable');
 });
 
 test('solo letture: nessuna chiamata con metodo o campi di scrittura', () => {

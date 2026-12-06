@@ -50,7 +50,7 @@
 
 import { gitSicuro } from '../lib/git-sicuro.mjs';
 import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve, dirname, relative } from 'node:path';
+import { join, resolve, dirname, relative, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MR_VERSION, refsOfDoc } from './mr.mjs';
 import { NON_BLOCCA } from './lib/report.mjs';
@@ -64,10 +64,10 @@ import { readFrontmatter } from './lib/frontmatter.mjs';
 import { leggiBlob } from './lib/date.mjs';
 import { isGiroHistorical, isFixture, esclusoDaRegola, vivoDichiarato, hofSuperati, generatoDa, dataUltimoCommit } from './lib/vivi.mjs';
 import { toSegnalazioni } from './lib/segnalazione.mjs';
-import { RepoView, isSecretPath } from './lib/repo.mjs';
+import { RepoView, isSecretPath, saltatiOltreLimite, limiteFile } from './lib/repo.mjs';
 import { checkDocs, loadIgnore, parseIgnore, IGNORE_FILE, codeExcludes } from './lib/claims.mjs';
 import { RepoMap } from './lib/repomap.mjs';
-import { AltriRepo } from './lib/altri.mjs';
+import { AltriRepo, reposPerCausa } from './lib/altri.mjs';
 import { ghEsegui, nomeCanonico } from './lib/remote.mjs';
 import { costruisciIndice, scriviIndice } from './lib/indicedoc.mjs';
 import { nomiLetti, nomiEsempi, nomiNeiDoc, confrontoEnv, loadEnvConfig, envFileEsterni } from './lib/env.mjs';
@@ -287,6 +287,40 @@ export function frontmatterInPr(root, prs, senza) {
 }
 
 /** una segnalazione per blocco: {doc, affermazioni, severita (il peso), testo} */
+/**
+ * nomi dei file dell'archivio dei workspace (0.6-z39): base → [path relativi alla cartella che contiene
+ * `_code`]. Cammino del filesystem una volta sola, senza cartelle nascoste né node_modules.
+ */
+function nomiInArchivio(dir) {
+  let mappa = null;
+  return (base) => {
+    if (!mappa) {
+      mappa = new Map();
+      if (existsSync(dir)) {
+        const radice = resolve(dir, '../../..');
+        let n = 0;
+        const walk = (d, depth) => {
+          if (depth > 10 || n > 200000) return;
+          let es = [];
+          try { es = readdirSync(d, { withFileTypes: true }); } catch { return; }
+          for (const e of es) {
+            if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+            const p = join(d, e.name);
+            if (e.isDirectory()) walk(p, depth + 1);
+            else if (e.isFile()) {
+              n++;
+              if (!mappa.has(e.name)) mappa.set(e.name, []);
+              mappa.get(e.name).push(relative(radice, p));
+            }
+          }
+        };
+        walk(dir, 0);
+      }
+    }
+    return mappa.get(base) || [];
+  };
+}
+
 function splitSegnalazioni(text) {
   if (!text.trim() || text.trim() === 'Nessuna segnalazione.') return [];
   return text.split('\n\n---\n\n').map((b) => {
@@ -320,6 +354,8 @@ function runGiro(o) {
   const rows = [];
   const blocks = [];
   const notes = [];
+  saltatiOltreLimite.clear(); // R13: i file saltati si contano per giro
+  const escludi = []; // R12: righe escluse per elenco {slug, repo, fonte, tipi, righe}
   let reposRead = 0;
   const appendix = [];
   const historicalCount = new Map();
@@ -345,6 +381,20 @@ function runGiro(o) {
     if (!revAltri.has(root)) revAltri.set(root, repoRef(root, { locale: o.locale }).rev);
     return revAltri.get(root);
   });
+  // 0.6-z39 (fix 5): file con lo stesso nome nell'archivio dei workspace (cartella `_archivio` dei workspace, accanto
+  // all'indice di arch), per dire «spostato in» di un path tolto da un repo e finito lì
+  const archivio = resolve(dirname(o.indice), '../../_soft/_archivio');
+  const nomiArchivio = nomiInArchivio(archivio);
+  const spostatoAltrove = (r, escludi) => {
+    const k = r.key.replace(/^\.\//, '').replace(/\/+$/, '');
+    const base = k.split('/').pop();
+    if (!base.includes('.')) return null;
+    const trovati = [...altri.conNome(base, escludi), ...nomiArchivio(base)];
+    // con le cartelle del path citato, se ce ne sono: «progetto-x/_out/mappa.md»
+    const conCartelle = k.includes('/') ? trovati.filter((p) => p.endsWith('/' + k)) : [];
+    const scelti = conCartelle.length ? conCartelle : trovati;
+    return scelti.length === 1 ? scelti[0] : null;
+  };
   for (const w of chosen) {
     const repos = workspaceRepos(w.path);
     if (!repos.length) {
@@ -371,6 +421,7 @@ function runGiro(o) {
       if (existsSync(f)) {
         central = parseIgnore(readFileSync(f, 'utf-8'));
         centralFile = f;
+        escludi.push({ slug: w.slug, repo: '(centrale)', fonte: `${basename(f)} (allow-list centrale)`, ...contaRighe(central) });
       }
     }
     const outerRoot = repos.find((x) => x.outer)?.root;
@@ -446,6 +497,7 @@ function runGiro(o) {
       try {
         const own = loadIgnore(view);
         const ignore = [...own, ...central];
+        if (view.hasFile(IGNORE_FILE)) escludi.push({ slug: w.slug, repo: repoName, fonte: IGNORE_FILE, ...contaRighe(own) });
         const refRow = refs.find((x) => x.slug === w.slug && x.repo === repoName);
         if (refRow) refRow.ignore = [view.hasFile(IGNORE_FILE) ? IGNORE_FILE : null, centralFile].filter(Boolean).join(' + ') || 'nessuno';
         const records = checkDocs(view, docs, { ignore, codeReposFor: codeFor });
@@ -479,6 +531,10 @@ function runGiro(o) {
         };
         const meta = { tool: `mr ${MR_VERSION}`, repo: repoName, rev: view.rev };
         const byDoc = new Map(docs.map((d) => [d, codeFor(d)]));
+        // 0.6-z39 (fix 2): la causa si cerca nel repo del doc e nei repo annidati che il doc nomina; prima
+        // bastava un repo annidato qualunque (portale-b: `last_updated` «causato da» un commit di un'app
+        // Android clonata in una sottocartella). Con mr.repos.yaml o per un repo contenitore resta la mappa
+        const perCausa = (d) => reposPerCausa(byDoc.get(d) || [], { docRoot: r.root, testo: view.readFile(d), mappa: !!map, contenitore: !!r.outer });
         // nomi che vivono in un altro repo dell'indice (0.6-z37): per i doc di un repo contenitore (GL) tutti
         // gli altri repo, per gli altri doc quelli che il doc nomina
         const altriPer = (claims) => altri.risolvi(claims.map((c) => ({
@@ -488,6 +544,12 @@ function runGiro(o) {
         })));
         out = toSegnalazioni(meta, records, [], () => view, {
           workspace: w.slug, onlyCaused: true, today, lineText, tableHeader, reposForDoc: (d) => byDoc.get(d), altri: altriPer,
+          reposForCauseDoc: perCausa,
+          docLines: (doc) => {
+            if (!lines.has(doc)) lines.set(doc, view.readFile(doc).split('\n'));
+            return lines.get(doc);
+          },
+          spostato: (rec) => spostatoAltrove(rec, [r.root, ...(byDoc.get(rec.doc) || []).map((x) => x.root)]),
           rawLine: (doc, n) => {
             if (!lines.has(doc)) lines.set(doc, view.readFile(doc).split('\n'));
             return lines.get(doc)[n - 1] || '';
@@ -589,6 +651,12 @@ function runGiro(o) {
     L.push(`Salute dei doc (conteggio a parte, sezione «Salute dei doc»): ${t} doc vivi su ${v} con frontmatter MR (più ${salute.reduce((a, x) => a + (x.inPr || []).length, 0)} in PR aperte), in ${salute.filter((x) => x.taggati).length} repo su ${salute.length}; da aggiornare (review_needed): ${salute.reduce((a, x) => a + (x.daAggiornare || []).length, 0)}.`);
   }
   L.push(`Elenchi env (conteggio a parte, sezione «Elenchi env»): ${elenchiEnv.reduce((a, x) => a + x.non_elencati.length, 0)} variabili lette dal codice e non elencate, ${elenchiEnv.reduce((a, x) => a + x.non_letti.length, 0)} elencate e non lette, in ${elenchiEnv.filter((x) => x.non_elencati.length || x.non_letti.length).length} repo su ${elenchiEnv.length}.`);
+  {
+    const tot = escludi.reduce((a, x) => a + x.righe, 0);
+    const cen = escludi.filter((x) => x.repo === '(centrale)');
+    L.push(`Righe escluse per elenco (R12, sezione «Elenchi di esclusione»): ${tot} righe in ${escludi.length} elenchi (allow-list centrale: ${cen.reduce((a, x) => a + x.righe, 0)} righe in ${cen.length} file; \`mr.claims.ignore\` dei repo: ${tot - cen.reduce((a, x) => a + x.righe, 0)} righe in ${escludi.length - cen.length} file).`);
+    L.push(`File saltati perché oltre ${+(limiteFile() / 1024 / 1024).toFixed(3)} MB (R13): ${saltatiOltreLimite.size}${saltatiOltreLimite.size ? ' (elenco nella sezione «Elenchi di esclusione»)' : ''}.`);
+  }
   L.push(`Regole (0.6-g, 0.6-i): versione GitHub (origin/<default>) di ogni repo; doc storici fuori dal giro (${[...historicalCount.values()].reduce((a, b) => a + b, 0)} doc tolti, di cui ${hofSuperatiN} hof active superati da un hof più recente dello stesso agente: si controlla solo l'ultimo); ${generatiN} log automatici (\`generato_da\`) fuori dal giro e dalla salute; repo del codice dalla mappa (mr.repos.yaml o per cartella); righe che raccontano la rimozione o il passato = storico, righe di esempio fuori; solo affermazioni path/command/env/endpoint/table/identifier con prova di deriva («causato da»: il nome c'era ed è sparito). Le altre ${appendix.length} sono in appendice, non conteggiate.`, '');
   if (excluded.length) L.push(`Esclusi: ${excluded.map(([s, m]) => `\`${s}\` (${m})`).join(', ')}.`, '');
   if (o.senzaPr) L.push('PR aperte: non lette (`--senza-pr`).', '');
@@ -619,6 +687,7 @@ function runGiro(o) {
   L.push(...sezioneAncore(ancore, ancoreInPr, ancoreStat));
   L.push(...sezioneSalute(salute));
   L.push(...sezioneEnv(elenchiEnv));
+  L.push(...sezioneEscluse(escludi, [...saltatiOltreLimite.values()]));
   L.push('## Appendice — non conteggiata', '', 'Affermazioni not_found senza prova di deriva (mai esistite nel codice, o vivono in un altro sistema), scartate da una regola (tra parentesi: storico, verbo «…» legato al nome, planned, negato, esempio, opzione) o di un tipo fuori dal giro (tipo). Non sono segnalazioni e non hanno esito.', '');
   const byDoc = new Map();
   for (const a of appendix) {
@@ -690,6 +759,35 @@ export function sezioneSalute(salute, maxProblemi = 60) {
     L.push('', `Problemi nei doc con frontmatter${tutti.length > maxProblemi ? ` (i primi ${maxProblemi} su ${tutti.length})` : ''}:`, '', ...tutti.slice(0, maxProblemi));
   }
   L.push('');
+  return L;
+}
+
+/** righe di un elenco di esclusioni, in totale e per tipo (`senza tipo` = riga senza prefisso) */
+function contaRighe(regole) {
+  const per = new Map();
+  for (const r of regole) per.set(r.kind || 'senza tipo', (per.get(r.kind || 'senza tipo') || 0) + 1);
+  return { righe: regole.length, tipi: [...per].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k} ${n}`).join(', ') };
+}
+
+/**
+ * sezione «Elenchi di esclusione» (0.6-z40, R12 e R13 del report di sicurezza): quante righe tolgono
+ * segnalazioni, per elenco (chi scrive una riga in `mr.claims.ignore` o nell'allow-list centrale può
+ * nascondere una segnalazione: il numero che cresce si nota); e i file oltre il limite di dimensione,
+ * saltati e non letti. Il confronto col giro precedente («cresciuto da N») non c'è: manca un
+ * riferimento salvato; basta confrontare i conteggi dei report.
+ */
+export function sezioneEscluse(escludi, saltati) {
+  const L = ['## Elenchi di esclusione (conteggio a parte)', ''];
+  const tot = escludi.reduce((a, x) => a + x.righe, 0);
+  L.push(`Righe che escludono doc, nomi o interi tipi di affermazione dal giro, per elenco: ${tot} in ${escludi.length} elenchi. Non sono segnalazioni. Chi le scrive può nascondere una segnalazione (rischio di integrità, non un danno): un elenco che cresce di colpo si guarda.`, '');
+  if (escludi.length) {
+    L.push('| workspace | repo | elenco | righe | per tipo |', '|---|---|---|---|---|');
+    for (const x of [...escludi].sort((a, b) => b.righe - a.righe || a.slug.localeCompare(b.slug) || a.repo.localeCompare(b.repo))) L.push(`| ${x.slug} | ${cell(x.repo)} | ${cell(x.fonte)} | ${x.righe} | ${cell(x.tipi || '—')} |`);
+    L.push('');
+  }
+  L.push(`File saltati perché oltre ${+(limiteFile() / 1024 / 1024).toFixed(3)} MB (non letti da nessun comando): ${saltati.length}.`, '');
+  for (const x of [...saltati].sort((a, b) => `${a.repo}/${a.path}`.localeCompare(`${b.repo}/${b.path}`))) L.push(`- ${cell(x.repo)}: \`${x.path.replace(/`/g, "'")}\`${x.bytes ? ` (${Math.round(x.bytes / 1024 / 1024 * 10) / 10} MB)` : ''}`);
+  if (saltati.length) L.push('');
   return L;
 }
 

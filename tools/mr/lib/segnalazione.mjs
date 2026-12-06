@@ -14,7 +14,8 @@
  * I doc storici (nota A7) non producono segnalazioni.
  */
 
-import { verifiedCause } from './cause.mjs';
+import { verifiedCause, maiNelCodice, destinazione } from './cause.mjs';
+import { rimozioneNelDoc } from './rimozione.mjs';
 import { verboLegato } from './verbo.mjs';
 import { claimMostrabile } from './drift.mjs';
 
@@ -46,7 +47,8 @@ const NARRATIVE_PARTS = [
 ];
 const NARRATIVE = new RegExp(NARRATIVE_PARTS.join('|'), 'i');
 // titolo della sezione («### File rimossi»): vale per tutta la sezione, verbi compresi
-const NARRATIVE_SECTION = new RegExp([PAST_VERBS, ...NARRATIVE_PARTS].join('|'), 'i');
+// 0.6-z39 (fix 4): anche «ritirata» e l'imperfetto «Cosa faceva …» nel titolo della sezione
+const NARRATIVE_SECTION = new RegExp([PAST_VERBS, '\\britirat[oaie]\\b', '\\bfaceva(?:no)?\\b', ...NARRATIVE_PARTS].join('|'), 'i');
 
 // opzioni e proposte, non stato (0.6-k: «si torna a …», «se è un problema …», «decisione …, non tecnica»)
 const OPTION = /\bsi torna a\b|\bse (è|e'|é) un problema\b|\bdecisione\b[^.]*\bnon tecnica\b|\bin alternativa\b|\bsi potrebbe\b/i;
@@ -67,9 +69,20 @@ export const GIRO_KINDS = new Set(['path', 'command', 'env', 'endpoint', 'table'
 
 /** causa verificata nel primo repo che la dà (0.6-g: il nome c'era ed è sparito) */
 function causeOfClaim(repos, r) {
-  for (const repo of repos) {
+  const c = causaDettagliata(repos, r);
+  return c ? c.testo : null;
+}
+
+/**
+ * causa con il repo che la dà (0.6-z39): { testo, hash, date, repo, view } o null. Il testo nomina il repo
+ * quando non è il primo dei repo del doc (prima la causa di un repo annidato sembrava del repo del doc).
+ */
+function causaDettagliata(repos, r) {
+  for (const [i, repo] of repos.entries()) {
     const c = verifiedCause(repo, r);
-    if (c) return `${c.hash} ${c.date}`;
+    if (!c) continue;
+    const nome = String(repo.root || '').split('/').pop();
+    return { ...c, repo: nome, view: repo, testo: `${c.hash} ${c.date}${i > 0 && nome ? ` (repo ${nome})` : ''}` };
   }
   return null;
 }
@@ -163,8 +176,9 @@ export function toSegnalazioni(meta, records, refs, repoFor, opts = {}) {
  * @returns {{ text: string, appendix: Array<{doc, line, kind, claim, reason}> }}
  */
 function toSegnalazioniCausate(meta, records, repoFor, opts) {
-  // repo in cui cercare la causa: quelli del doc (mappa del giro), o quelli dati, o quello del claim
-  const repos = (r) => opts.reposForDoc?.(r.doc) || opts.reposForCause || [repoFor(r.code_repo)];
+  // repo in cui cercare la causa: quelli del doc (mappa del giro), o quelli dati, o quello del claim.
+  // 0.6-z39 (fix 2): reposForCauseDoc(doc), se c'è, restringe la causa ai repo che il doc riguarda davvero
+  const repos = (r) => opts.reposForCauseDoc?.(r.doc) || opts.reposForDoc?.(r.doc) || opts.reposForCause || [repoFor(r.code_repo)];
   const proved = new Map();
   const causati = []; // claim con causa verificata, prima del controllo negli altri repo (0.6-z37)
   const appendix = [];
@@ -237,12 +251,27 @@ function toSegnalazioniCausate(meta, records, repoFor, opts) {
       appendix.push({ doc: r.doc, line: r.line, kind: r.kind, claim: r.claim, reason: 'esempio' });
       continue;
     }
-    const cause = causeOfClaim(repos(r), r);
-    if (!cause) {
-      appendix.push({ doc: r.doc, line: r.line, kind: r.kind, claim: r.claim, reason: 'nessuna prova che sia esistito' });
+    // 0.6-z39 (fix 4): la rimozione o il passato detti altrove nel doc, per lo stesso nome o per la sezione
+    // (titolo del doc «opzione ritirata», «il paragrafo qui sopra vale solo come storia», «Fatto» o «andato
+    // via» con lo stesso nome in un'altra riga)
+    const altrove = opts.docLines ? rimozioneNelDoc(opts.docLines(r.doc), r.line, r.claim, r.kind) : null;
+    if (altrove) {
+      appendix.push({ doc: r.doc, line: r.line, kind: r.kind, claim: r.claim, reason: `storico: ${altrove}` });
       continue;
     }
-    causati.push({ ...r, cause });
+    const rs = repos(r);
+    const c = causaDettagliata(rs, r);
+    if (!c) {
+      // 0.6-z39 (fix 3): nome mai stato in una riga di codice dei repo letti: non è prova di deriva
+      const mai = rs.length && ['env', 'identifier', 'symbol', 'table'].includes(r.kind) && rs.every((x) => maiNelCodice(x, r));
+      appendix.push({ doc: r.doc, line: r.line, kind: r.kind, claim: r.claim, reason: mai
+        ? `mai nel codice di ${rs.map((x) => String(x.root || '').split('/').pop()).join(', ')}: c'è solo in doc, test, fixture o commenti (nome di un sistema esterno, di un payload o di un dato), non è prova di deriva`
+        : 'nessuna prova che sia esistito' });
+      continue;
+    }
+    // 0.6-z39 (fix 5): path rinominato dal commit della causa, o con lo stesso nome altrove: «spostato in»
+    const spostato = r.kind === 'path' ? (destinazione(c.view, r, c) || opts.spostato?.(r) || null) : null;
+    causati.push({ ...r, cause: c.testo, ...(spostato ? { spostato } : {}) });
   }
   // 0.6-z37 (fix 1 e 2 del giro 7): prima di dichiarare deriva, il nome si cerca negli altri repo
   // dell'indice (opts.altri(items) → nome del repo o null per item): se c'è, è external, non deriva
@@ -269,7 +298,8 @@ function toSegnalazioniCausate(meta, records, repoFor, opts) {
     L.push(`Path letto (non modificato): \`${meta.repo}/${doc}\``, '');
     L.push(`Ogni riga ha la prova di deriva: il nome c'era nel codice al commit indicato e lì è sparito (\`${meta.tool}\`, sola lettura).`, '');
     for (const r of claims.sort((a, b) => a.line - b.line)) {
-      L.push(`- riga ${r.line}${r.section ? ` (${r.section})` : ''}: ${r.kind} \`${claimMostrabile(r.claim, r.doc, r.line)}\` non trovato${r.code_repo ? ` in ${r.code_repo}` : ''} · causato da ${r.cause}`);
+      const esito = r.spostato ? `spostato in \`${r.spostato}\`` : `non trovato${r.code_repo ? ` in ${r.code_repo}` : ''}`;
+      L.push(`- riga ${r.line}${r.section ? ` (${r.section})` : ''}: ${r.kind} \`${claimMostrabile(r.claim, r.doc, r.line)}\` ${esito} · causato da ${r.cause}`);
     }
     L.push('', '## Chi deve agire', '', `Agente del workspace \`${opts.workspace || meta.repo.toLowerCase()}\`. Arch non applica la patch.`, '');
     L.push('## Cosa fare', '', '1. Per ogni riga: guardare il commit indicato e correggere il doc (o togliere il riferimento).', '2. Rilanciare `mr claims` sul doc: nessun segnale atteso.', '');

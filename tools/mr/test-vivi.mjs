@@ -172,6 +172,20 @@ test('regola storico: della allow-list centrale per cartelle di log automatici (
   assert(v.items.map((x) => x.doc).join() === 'docs/guida.md' && v.non_vivi[0].motivo === 'regola storico:', JSON.stringify(v.non_vivi));
 });
 
+test('hof-archivio/ è storico di default anche con status active (0.6-z39, fix 1)', () => {
+  const r5 = join(base, 'app5');
+  const fm = "---\nmr_version: '0.6'\nid: app5/hof-alfa\ntitle: Hof alfa\ntype: handoff\nowner: app5\nstatus: active\ncreated: '2026-11-01'\nlast_updated: '2026-11-24'\n---\n";
+  write(r5, 'doc/handoff/hof-alfa.md', fm + '# Hof alfa\n');
+  write(r5, 'doc/handoff/hof-archivio/2026-11.md', fm + '# Hof alfa, testa vecchia\n');
+  write(r5, 'doc/handoff/hof-archivio/hof_alfa_3.md', fm + '# Hof alfa 3\n');
+  write(r5, 'doc/guida.md', '# Guida\n');
+  execFileSync('git', ['init', '-q', r5]);
+  const v = JSON.parse(run(r5, 'vivi', '.', '--json').out);
+  assert(v.items.map((x) => x.doc).sort().join() === 'doc/guida.md,doc/handoff/hof-alfa.md', JSON.stringify(v.items.map((x) => x.doc)));
+  const mot = Object.fromEntries(v.non_vivi.map((n) => [n.doc, n.motivo]));
+  assert(mot['doc/handoff/hof-archivio/2026-11.md'] === 'hof-archivio/ (storico degli hof)' && mot['doc/handoff/hof-archivio/hof_alfa_3.md'] === 'hof-archivio/ (storico degli hof)', JSON.stringify(mot));
+});
+
 rmSync(base, { recursive: true, force: true });
 const ok = results.filter(Boolean).length;
 console.log(`\nRisultato: ${ok}/${results.length} ${ok === results.length ? 'PASS' : 'FAIL'}`);

@@ -17,11 +17,36 @@
 
 import { gitSicuro } from '../../lib/git-sicuro.mjs';
 import { existsSync, readFileSync, statSync, lstatSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, resolve, relative, sep, isAbsolute } from 'node:path';
+import { join, resolve, relative, sep, isAbsolute, basename } from 'node:path';
 import { findRepoRoot, hasExcludedSegment } from '../../lib/discover.mjs';
 
 // 0.6-z9: anche .env.<nome>.example (.env.production.example) e .esempio: file d'esempio, senza valori
 const ENV_EXAMPLE = /(^|\/)\.env\.([A-Za-z0-9_-]+\.)?(example|sample|template|esempio)$/;
+
+/**
+ * 0.6-z40 (R13 di report/sicurezza-2026-10-18.md): i file oltre questo limite non si leggono, né dal
+ * working tree né con `git cat-file` o `git show`. Si saltano e si contano (`saltatiOltreLimite`), e il
+ * giro li riporta (repo e path). Il limite si cambia con la costante; `MR_MAX_FILE_BYTES` serve solo ai test.
+ */
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+/** limite in byte in vigore (costante, o `MR_MAX_FILE_BYTES` se è un intero positivo: test) */
+export function limiteFile() {
+  const v = Number(process.env.MR_MAX_FILE_BYTES);
+  return Number.isInteger(v) && v > 0 ? v : MAX_FILE_BYTES;
+}
+
+/** file saltati perché oltre il limite, in questo processo: chiave `repo|path` → {repo, path, bytes} */
+export const saltatiOltreLimite = new Map();
+
+/** registra un file saltato (una riga su stderr la prima volta) */
+export function registraSaltato(root, path, bytes) {
+  const repo = basename(root);
+  const k = `${root}|${path}`;
+  if (saltatiOltreLimite.has(k)) return;
+  saltatiOltreLimite.set(k, { repo, path, bytes: bytes ?? null });
+  console.error(`mr: file saltato, oltre ${+(limiteFile() / 1024 / 1024).toFixed(3)} MB: ${repo}/${path}`);
+}
 
 /** true se il path non va mai letto (segreti) */
 export function isSecretPath(relPath) {
@@ -118,7 +143,7 @@ export class RepoView {
   git(args, opts = {}) {
     return gitSicuro(this.root, [...args], {
       encoding: 'utf-8',
-      maxBuffer: 256 * 1024 * 1024,
+      maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', opts.quiet === false ? 'inherit' : 'ignore'],
     });
   }
@@ -128,6 +153,7 @@ export class RepoView {
     return gitSicuro(this.root, [...args], {
       encoding: 'utf-8',
       input,
+      // git grep -o su app-web emette più di 128 MB di match (misurato nel giro del 05/12): non è lettura di un file, resta largo
       maxBuffer: 512 * 1024 * 1024,
       stdio: ['pipe', 'pipe', 'ignore'],
     });
@@ -203,6 +229,8 @@ export class RepoView {
         const reale = this.percorsoSicuro(p);
         if (!reale) continue; // fuori dal repo o symlink verso un segreto (0.6-z13)
         try {
+          const dim = statSync(reale).size;
+          if (dim > limiteFile()) { registraSaltato(this.root, p, dim); continue; } // R13
           out.set(p, readFileSync(reale, 'utf-8'));
         } catch {
           // file sparito nel frattempo: si salta
@@ -211,13 +239,28 @@ export class RepoView {
       return out;
     }
     if (!wanted.length) return out;
-    const buf = gitSicuro(this.root, ['cat-file', '--batch'], {
+    // R13: prima le dimensioni (cat-file --batch-check), poi si leggono solo i file entro il limite
+    const dim = gitSicuro(this.root, ['cat-file', '--batch-check'], {
       input: wanted.map((p) => `${this.rev}:${p}`).join('\n') + '\n',
-      maxBuffer: 1024 * 1024 * 1024,
+      encoding: 'utf-8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    }).split('\n');
+    const max = limiteFile();
+    const piccoli = [];
+    wanted.forEach((p, i) => {
+      const m = (dim[i] || '').match(/^\S+ (\S+) (\d+)$/);
+      if (m && m[1] === 'blob' && Number(m[2]) > max) registraSaltato(this.root, p, Number(m[2]));
+      else piccoli.push(p);
+    });
+    if (!piccoli.length) return out;
+    const buf = gitSicuro(this.root, ['cat-file', '--batch'], {
+      input: piccoli.map((p) => `${this.rev}:${p}`).join('\n') + '\n',
+      maxBuffer: 256 * 1024 * 1024,
       stdio: ['pipe', 'pipe', 'ignore'],
     });
     let pos = 0;
-    for (const p of wanted) {
+    for (const p of piccoli) {
       const nl = buf.indexOf(10, pos);
       const header = buf.subarray(pos, nl).toString('utf-8');
       pos = nl + 1;
@@ -345,9 +388,19 @@ export class RepoView {
   /** legge un file (rifiuta i file con segreti e, nel working tree, i path che escono dal repo) */
   readFile(relPath) {
     if (isSecretPath(relPath)) throw new Error(`lettura rifiutata (file con segreti): ${relPath}`);
-    if (this.rev) return this.git(['show', `${this.rev}:${relPath}`]);
+    if (this.rev) {
+      // R13: buffer al limite; se il file è più grande git viene fermato (ENOBUFS) e il file si salta
+      try {
+        return gitSicuro(this.root, ['show', `${this.rev}:${relPath}`], { encoding: 'utf-8', maxBuffer: limiteFile() + 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch (err) {
+        if (err.code === 'ENOBUFS') { registraSaltato(this.root, relPath, null); return ''; }
+        throw err;
+      }
+    }
     const p = this.percorsoSicuro(relPath);
     if (!p) throw new Error(`lettura rifiutata (fuori dal repo o symlink verso un file con segreti): ${relPath}`);
+    const dim = statSync(p).size;
+    if (dim > limiteFile()) { registraSaltato(this.root, relPath, dim); return ''; }
     return readFileSync(p, 'utf-8');
   }
 

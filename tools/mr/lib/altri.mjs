@@ -35,6 +35,27 @@ export const NON_CODICE = /\.(mdx?|tsv|csv|txt|log|lock|svg|xml|ipynb)$|(^|\/)(t
 
 const KINDS = new Set(['env', 'identifier', 'symbol', 'table', 'path', 'command']);
 
+/**
+ * il testo nomina il repo? nome della cartella del repo, parola intera, almeno 4 caratteri, senza
+ * distinguere maiuscole (0.6-z37; dalla 0.6-z39 anche per scegliere i repo della causa)
+ */
+export function nominaRepo(testo, root) {
+  const nome = String(root).split('/').pop();
+  return nome.length >= 4 && new RegExp(`(^|[^\\w-])${escRe(nome)}($|[^\\w-])`, 'i').test(testo || '');
+}
+
+/**
+ * repo in cui cercare la causa di un claim (0.6-z39, fix 2 del giro 8): il repo del doc e i repo annidati
+ * che il doc nomina. Con una mappa (mr.repos.yaml) o per un repo contenitore valgono tutti i repo del doc.
+ * Se il filtro non lascia nulla, tutti (come prima).
+ * @param {Array<{root: string}>} code - repo del codice del doc
+ */
+export function reposPerCausa(code, { docRoot, testo = '', mappa = false, contenitore = false }) {
+  if (mappa || contenitore) return code;
+  const scelti = code.filter((x) => x.root === docRoot || nominaRepo(testo, x.root));
+  return scelti.length ? scelti : code;
+}
+
 function escRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -72,9 +93,41 @@ export class AltriRepo {
     return this.roots.filter((root) => {
       if (fuori.has(root)) return false;
       if (contenitore) return true;
-      const nome = root.split('/').pop();
-      return nome.length >= 4 && new RegExp(`(^|[^\\w-])${escRe(nome)}($|[^\\w-])`, 'i').test(testo);
+      return nominaRepo(testo, root);
     });
+  }
+
+  /**
+   * file con questo nome (basename) negli altri repo, alla loro versione GitHub (0.6-z39, fix 5):
+   * [«repo/path»], al più 2 (ne basta uno solo per dire «spostato in»)
+   */
+  conNome(base, escludi = []) {
+    const fuori = new Set(escludi);
+    const out = [];
+    for (const root of this.roots) {
+      if (fuori.has(root)) continue;
+      if (!this.liste) this.liste = new Map();
+      if (!this.liste.has(root)) {
+        let files = [];
+        try {
+          files = new RepoView(root, this.revDi(root)).listFiles();
+        } catch {
+          // repo non leggibile: si salta
+        }
+        const m = new Map();
+        for (const f of files) {
+          const b = f.split('/').pop();
+          if (!m.has(b)) m.set(b, []);
+          m.get(b).push(f);
+        }
+        this.liste.set(root, m);
+      }
+      for (const f of this.liste.get(root).get(base) || []) {
+        out.push(`${root.split('/').pop()}/${f}`);
+        if (out.length > 1) return out;
+      }
+    }
+    return out;
   }
 
   /**

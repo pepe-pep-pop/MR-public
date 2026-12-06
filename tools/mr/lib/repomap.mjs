@@ -11,6 +11,9 @@
  *     - docs: "_code/_arch/**"
  *       repos: [self, app-web, ordini]   # self = il repo dei doc
  *
+ *   remoti: [acme/backend]          # 0.6-z40: repo GitHub non locali di cui `scan --remote` mostra
+ *                                   # le righe di diff; gli altri slug validi: solo lo stato
+ *
  *   esterni: [backend]              # 0.6-f: repo dove possono vivere nomi citati dai doc
  *                                   # (anche dentro una regola di map); un not_found trovato
  *                                   # lì ha esito `external`, non `not_found`
@@ -78,6 +81,17 @@ export class RepoMap {
       return list.map(String);
     };
     this.externals = externals(data.esterni, 'esterni') || [];
+    // 0.6-z40 (R9): repo GitHub non in locale di cui `scan --remote` può mostrare le righe di diff
+    this.remoti = [];
+    if (data.remoti !== undefined) {
+      if (!Array.isArray(data.remoti)) errors.push('remoti: deve essere una lista di owner/repo');
+      else {
+        for (const x of data.remoti) {
+          if (/^[\w.-]+\/[\w.-]+$/.test(String(x)) && !String(x).split('/').some((q) => /^\.+$/.test(q))) this.remoti.push(String(x).toLowerCase());
+          else errors.push(`remoti: slug non valido (serve owner/repo): ${String(x).replace(/[^\w./-]/g, '?').slice(0, 60)}`);
+        }
+      }
+    }
     this.rules = [];
     for (const [i, r] of (Array.isArray(data.map) ? data.map : []).entries()) {
       if (!r || !r.docs || !Array.isArray(r.repos)) {

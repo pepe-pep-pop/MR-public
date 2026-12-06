@@ -23,13 +23,14 @@
  */
 
 import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, chmodSync } from 'node:fs';
-import { join, resolve, relative, basename } from 'node:path';
+import { join, resolve, relative, basename, isAbsolute } from 'node:path';
+import { percorsoIUD } from './iud.mjs';
 import { homedir } from 'node:os';
 import { RepoView, isSecretPath } from './repo.mjs';
 import { hasExcludedSegment } from '../../lib/discover.mjs';
 import { loadIgnore, parseIgnore, IGNORE_FILE } from './claims.mjs';
 import { readFrontmatter, historicalReason } from './frontmatter.mjs';
-import { nonVivo, isFixture, vivoDichiarato } from './vivi.mjs';
+import { nonVivo, isFixture, vivoDichiarato, HOF_ARCHIVIO } from './vivi.mjs';
 import { redactLine } from './drift.mjs';
 
 export const INDICE_FILE = 'INDICE_DOC.tsv';
@@ -139,7 +140,21 @@ export function vociRepo(view, prefix, { workspace, regole = [] }) {
   const esclusi = {};
   const conta = (g) => { esclusi[g] = (esclusi[g] || 0) + 1; };
   const repo = view.root.split('/').pop();
-  for (const rel of view.listMarkdownUnder(prefix)) {
+  // 0.6-z39 (E): doc in cartelle col punto, solo se una regola `indice:<glob>` li nomina (repo o allow-list
+  // centrale); le altre cartelle escluse (node_modules, dist, …) restano fuori
+  const opt = (regole || []).filter((r) => r.kind === 'indice');
+  const extra = [];
+  if (opt.length) {
+    const clean = prefix.replace(/\/+$/, '');
+    for (const f of view.listFiles()) {
+      if (!f.endsWith('.md') || !hasExcludedSegment(f) || !opt.some((r) => r.re.test(f))) continue;
+      if (clean && clean !== '.' && !f.startsWith(clean + '/')) continue;
+      const dirs = f.split('/').slice(0, -1);
+      if (dirs.some((d) => d === '.git' || (hasExcludedSegment(d + '/x') && !d.startsWith('.')))) continue;
+      extra.push(f);
+    }
+  }
+  for (const rel of [...view.listMarkdownUnder(prefix), ...extra.sort()]) {
     if (isSecretPath(rel)) { conta('segreti'); continue; }
     if (cartellaPersonale(rel, regole)) { conta('dati personali'); continue; }
     const nv = nonVivo(rel, regole);
@@ -159,7 +174,8 @@ export function vociRepo(view, prefix, { workspace, regole = [] }) {
     // 0.6-z27 (F3): status active o draft nel frontmatter prevale sulle regole di percorso (hof-*, proposte/,
     // cartelle datate…): l'autore ha detto che il doc è vivo. Restano storici i generati (_out/), le regole
     // storico: dell'allow-list e gli status di fine vita. Dalla 0.6-z37 vale anche in `mr vivi` e nel giro.
-    const percorsoSolo = (m) => m && m !== 'regola storico:' && m !== 'regola storico: dell\'allow-list' && !m.startsWith('_out/') && !m.startsWith('status:');
+    // 0.6-z39: gli archivi degli hof (hof-archivio/) restano storici anche con status active
+    const percorsoSolo = (m) => m && m !== 'regola storico:' && m !== 'regola storico: dell\'allow-list' && !m.startsWith('_out/') && !m.startsWith('status:') && m !== HOF_ARCHIVIO;
     const dichiaratoVivo = typeof fm.status === 'string' && STATUS_VIVI.has(fm.status.toLowerCase());
     const motivo = nv ? nv.motivo : historicalReason(rel, fm, regole);
     // 0.6-z37 (C): un doc datato con «Stato: da inviare|aperta|in corso» in testa è vivo (stessa regola del giro)
@@ -213,6 +229,13 @@ export function costruisciIndice(workspace, { ignoreDir = null, workspaceRepos }
     if (ignoreDir) {
       const f = join(ignoreDir, `${w.slug}.ignore`);
       if (existsSync(f)) central = parseIgnore(readFileSync(f, 'utf-8'));
+    }
+    // 0.6-z39 (E): repo fuori da GL dichiarati da arch nell'allow-list centrale (`indice-repo:<percorso>`):
+    // percorso assoluto, root di un repo git, mai la cartella di IUD; solo indice, mai giro
+    for (const x of central.filter((c) => c.kind === 'indice-repo')) {
+      const p = x.valore;
+      if (!isAbsolute(p) || percorsoIUD(p) || !existsSync(join(p, '.git'))) { note.push(`${w.slug}: indice-repo ${p} non usato (serve il percorso assoluto di un repo git)`); continue; }
+      if (!repos.some((y) => resolve(y.root) === resolve(p))) repos.push({ root: resolve(p), dir: resolve(p) });
     }
     for (const r of repos) {
       const view = new RepoView(r.root, null);
