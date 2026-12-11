@@ -199,11 +199,12 @@ test('senza --write non scrive nulla; con --write solo nella cartella del giro',
   const r = run('--indice', indice, '--write', '--giro-dir', dir);
   assert(r.status === 0, r.stderr);
   const files = readdirSync(dir);
-  assert(files.length === 1 && /^\d{4}-\d{2}-\d{2}\.md$/.test(files[0]), files.join(','));
+  // 0.6-z44: accanto al report, la lista per workspace
+  assert(files.length === 2 && files.some((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f)) && files.some((f) => /^\d{4}-\d{2}-\d{2}-per-workspace\.md$/.test(f)), files.join(','));
   // secondo giro nello stesso giorno: file nuovo, il primo resta
   run('--indice', indice, '--write', '--giro-dir', dir);
   const two = readdirSync(dir).sort();
-  assert(two.length === 2 && two.some((f) => /-2\.md$/.test(f)), two.join(","));
+  assert(two.length === 4 && two.some((f) => /-2\.md$/.test(f)) && two.some((f) => /-2-per-workspace\.md$/.test(f)), two.join(","));
 });
 
 test('--ignore-dir (0.6-k): allow-list centrale <dir>/<workspace>.ignore, dichiarata nel report', () => {

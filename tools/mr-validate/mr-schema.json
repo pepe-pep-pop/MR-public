@@ -40,9 +40,9 @@
     },
     "status": {
       "type": "string",
-      "enum": ["active", "draft", "deprecated", "superseded", "paused"],
+      "enum": ["active", "draft", "deprecated", "superseded", "paused", "done"],
       "default": "active",
-      "description": "Stato del ciclo di vita del documento. v0.4 aggiunge 'paused' (semantica: potrebbe tornare; differente da 'deprecated' = c'è ma non usare)"
+      "description": "Stato del ciclo di vita del documento. v0.4 aggiunge 'paused' (semantica: potrebbe tornare; differente da 'deprecated' = c'è ma non usare). 0.6-z42 aggiunge 'done' (chiuso: lavoro finito, resta come storico; protocollo d'uso del 07/12)"
     },
     "version": {
       "type": "string",

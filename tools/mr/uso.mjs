@@ -25,6 +25,7 @@ import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { progettoIUD, percorsoIUD } from './lib/iud.mjs';
 import { join, resolve, basename } from 'node:path';
 import { homedir } from 'node:os';
+import { leggiUso, cartellaUso } from './lib/registro-uso.mjs';
 
 const SOTTOCOMANDI = ['trova', 'impact', 'indice', 'claims', 'scan', 'verify', 'suggest-links', 'remap', 'coverage', 'rivisto', 'date', 'vivi', 'env', 'stato'];
 const RE_MR = new RegExp(String.raw`(?:mr\.mjs|(?:^|[\s;&|(])mr)\s+(?:--?\S+\s+)*?(${SOTTOCOMANDI.join('|')})\b`, 'g');
@@ -178,21 +179,51 @@ export function conta(dir, opts = {}) {
   return misura(dir, opts).settimane;
 }
 
+/** `--log` (0.6-z41): totali dai conteggi locali di `~/.mr/uso/` (`MR_USO_DIR`). Sola lettura, nessun transcript. */
+function mainLog(mesi) {
+  if (!Number.isInteger(mesi) || mesi < 1) { console.error('--mesi vuole un intero positivo'); return 2; }
+  const righe = leggiUso(mesi);
+  const somma = (chiave) => {
+    const m = new Map();
+    for (const r of righe) m.set(r[chiave], (m.get(r[chiave]) || 0) + r.n);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  };
+  const L = [`# Conteggi d'uso di MR dal log locale — ultimi ${mesi} ${mesi === 1 ? 'mese' : 'mesi'} (${cartellaUso().replace(homedir(), '~')})`, ''];
+  if (!righe.length) { L.push('Nessun conteggio.'); console.log(L.join('\n')); return 0; }
+  const tot = righe.reduce((a, r) => a + r.n, 0);
+  L.push(`Totale invocazioni: ${tot}`, '');
+  for (const [titolo, chiave] of [['Per comando', 'comando'], ['Per casella', 'casella'], ['Per giorno (UTC)', 'giorno']]) {
+    L.push(`## ${titolo}`, '', `| ${chiave} | n |`, '|---|---|');
+    const rr = somma(chiave);
+    if (chiave === 'giorno') rr.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    for (const [k, n] of rr) L.push(`| ${k} | ${n} |`);
+    L.push('');
+  }
+  L.push('Solo conteggi: il log non contiene argomenti, path né output.');
+  console.log(L.join('\n'));
+  return 0;
+}
+
 function main(argv) {
   let dir = join(homedir(), '.claude', 'projects');
   let settimane = 4;
   let tsv = false;
   let dettaglio = false;
+  let log = false;
+  let mesi = 1;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dir') dir = resolve(argv[++i] || '');
     else if (a === '--settimane') settimane = Number(argv[++i]);
     else if (a === '--tsv') tsv = true;
     else if (a === '--dettaglio') dettaglio = true;
-    else if (a === '--help' || a === '-h') { console.log('uso: node tools/mr/uso.mjs [--dir <d>] [--settimane <n>] [--tsv] [--dettaglio]'); return 0; }
+    else if (a === '--log') log = true;
+    else if (a === '--mesi') mesi = Number(argv[++i]);
+    else if (a === '--help' || a === '-h') { console.log('uso: node tools/mr/uso.mjs [--dir <d>] [--settimane <n>] [--tsv] [--dettaglio] | --log [--mesi <n>]'); return 0; }
     else { console.error(`argomento sconosciuto: ${a}`); return 2; }
   }
   if (!Number.isInteger(settimane) || settimane < 1) { console.error('--settimane vuole un intero positivo'); return 2; }
+  if (log) return mainLog(mesi);
   if (!existsSync(dir)) { console.error(`cartella dei transcript non trovata: ${dir}`); return 2; }
   const m = misura(dir, { settimane });
   // colonne nuove in fondo (0.6-z20): le righe già in mr-performance.tsv restano allineate

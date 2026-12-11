@@ -16,6 +16,10 @@ set -euo pipefail
 MR_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${PYTHON:-$MR_ROOT/.venv/bin/python}"
 WORK="$(mktemp -d)"
+# Eccezione dichiarata (0.6-z41, CLAUDE.md «Seconda eccezione»): i comandi contano l'invocazione in
+# ~/.mr/uso/. Il test non deve toccare il log vero e deve mostrare che fuori dalla copia scrive solo lì:
+# MR_USO_DIR punta a una cartella in $WORK, fuori dalla copia controllata da git status.
+export MR_USO_DIR="$WORK/uso"
 trap 'rm -rf "$WORK"' EXIT
 
 COPY="$WORK/copia"

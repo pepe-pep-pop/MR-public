@@ -52,6 +52,7 @@ import { collectMarkdownArgs, findRepoRoot } from '../lib/discover.mjs';
 import { shaNonRisolti } from '../lib/redazioni.mjs';
 import { bloccoMr, testoIlleggibile } from '../lib/illeggibile.mjs';
 import { vociFerme, sogliaBacklog, descriviFerme } from '../lib/backlog.mjs';
+import { contaUso } from '../mr/lib/registro-uso.mjs';
 
 // ── Config ──
 
@@ -271,7 +272,7 @@ function validate(mdFiles, baseDir, profile = 'full', erroriExtra = []) {
     }
 
     // ── Livello 1a-ter: review_needed (0.6-z): il doc dichiara parti da aggiornare ──
-    if (typeof data.review_needed === 'string' && data.review_needed.trim() && !['superseded', 'deprecated', 'paused'].includes(data.status)) {
+    if (typeof data.review_needed === 'string' && data.review_needed.trim() && !['superseded', 'deprecated', 'paused', 'done'].includes(data.status)) {
       report.warn(rel, `da aggiornare (review_needed): ${data.review_needed.trim()}`);
     }
 
@@ -419,7 +420,7 @@ function validate(mdFiles, baseDir, profile = 'full', erroriExtra = []) {
     // 0.6-z6 (rilievi 1-2 dello sprint): le relazioni «tipiche» non servono a un doc chiuso
     // (deprecated, superseded); e `depends_on: []` scritto esplicitamente vuol dire «verificato:
     // nessuna dipendenza da dichiarare» (per esempio il bersaglio plausibile è un piano storico)
-    const chiuso = data.status === 'deprecated' || data.status === 'superseded';
+    const chiuso = data.status === 'deprecated' || data.status === 'superseded' || data.status === 'done'; // done: 0.6-z42
     const nessunaDip = Array.isArray(data.depends_on) && data.depends_on.length === 0;
     if (chiuso) {
       // nessun vincolo di tipo
@@ -456,7 +457,7 @@ function validate(mdFiles, baseDir, profile = 'full', erroriExtra = []) {
         const strength = dep.strength || 'strong';
         // un doc storico (superseded/deprecated) che dipende da un doc storico è coerente: al
         // massimo un warning (0.6-p; caso vero: roadmap e hof dismessi → architettura dismessa)
-        const sourceRetired = data.status === 'superseded' || data.status === 'deprecated';
+        const sourceRetired = data.status === 'superseded' || data.status === 'deprecated' || data.status === 'done';
         for (const st of ['deprecated', 'superseded']) {
           if (target.data.status !== st || strength !== 'strong') continue;
           if (sourceRetired) report.warn(file, `depends_on strong verso documento ${st}: "${dep.id}" (anche questo doc è ${data.status}: coerente)`);
@@ -524,6 +525,7 @@ if (!PROFILES.includes(profile)) {
   process.exit(2);
 }
 if (targets.length === 0) targets.push('.');
+contaUso('validate'); // 0.6-z41: conteggio locale d'uso (seconda eccezione, CLAUDE.md); mai errori, mai output
 
 // Base directory per i path relativi nell'output: cwd dell'invocazione
 const baseDir = process.cwd();

@@ -33,7 +33,9 @@ all'utente, che decide.
    node tools/mr/giro.mjs --fetch --out <file>       # arch: nella sua cartella
    ```
 
-   Senza `--write` il report esce su stdout. Con `--only <slug>` limiti il giro a uno o più
+   Con `--write` o `--out` il giro scrive anche la lista mensile `AAAA-MM-GG-per-workspace.md` accanto al report
+   (stati portati avanti dalla lista precedente; `--lista-precedente <f>`, `--senza-lista`; vedi `tools/mr/README.md`).
+   Senza `--write` il report esce su stdout e non si scrive niente. Con `--only <slug>` limiti il giro a uno o più
    workspace.
 
 2. **Consegna al maintainer** il riepilogo:
@@ -47,7 +49,16 @@ all'utente, che decide.
    - a parte, la salute dei doc (dalla 0.6-x): doc vivi con frontmatter MR sul totale, e i
      problemi dei doc taggati.
 
+   - la riga «Verifica automatica: probabile vera N · da verificare N · probabile falso positivo N»
+     (dalla 0.6-z45).
+
    Non riportare le segnalazioni una per una in chat: stanno nel report.
+
+   **Verifica a mano (dalla 0.6-z45).** Il giro dà a ogni segnalazione `##### Verifica automatica:
+   <esito> — <motivo>`. Parti dalle `da verificare` (`git show`, `git grep`, `git log -S` su
+   `origin/<default>`, in sola lettura); le `probabile vera` si controllano a campione; le `probabile
+   falso positivo` stanno in «Appendice: probabili falsi positivi (verifica automatica)», fuori dalle
+   prodotte: se ne trovi una vera, dillo ad arch con il commit. `--senza-verifica` spegne tutto.
 
 3. **Esiti.** La colonna «esito» del riepilogo la compila il coordinatore con
    `confermata`, `scartata` o `non valutata`. Tu non la compili. Se ti danno gli esiti in

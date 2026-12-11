@@ -43,6 +43,7 @@ import { nonVivo, hofSuperati, dataUltimoCommit } from './lib/vivi.mjs';
 import { shaNonRisolti } from '../lib/redazioni.mjs';
 import { DriftContext, evaluateRef, remoteSlug } from './lib/drift.mjs';
 import { parseDiff, targetDiff, findImpacted, versionOnly } from './lib/impact.mjs';
+import { contaUso } from './lib/registro-uso.mjs';
 import { RepoMap } from './lib/repomap.mjs';
 import { planVerify, textChanges, applyUpdates } from './lib/verify.mjs';
 import { parseCommitMap, planRemap } from './lib/remap.mjs';
@@ -57,7 +58,7 @@ import { proposeLinks, insertAnchors } from './lib/suggest.mjs';
 import { REDAZIONI_FILE, parseRedazioni, commitsDelFile, dateDaCommit, soloFrontmatterGit, dateImport, commitsDiTutti, dateDiTutti } from './lib/date.mjs';
 import { toJson, toMarkdown, scanToMarkdown, summarizeRefs, impactToMarkdown, ancoraToccata, NON_BLOCCA, recordMostrabile } from './lib/report.mjs';
 
-export const MR_VERSION = '0.6.0-z40';
+export const MR_VERSION = '0.6.0-z45';
 const COMMANDS = ['claims', 'scan', 'impact', 'verify', 'suggest-links', 'remap', 'coverage', 'rivisto', 'date', 'vivi', 'env', 'stato', 'indice', 'trova'];
 const WRITERS = new Set(['verify', 'suggest-links', 'remap', 'rivisto', 'indice']);
 
@@ -901,7 +902,7 @@ export function runStato(opts) {
   // validatore: solo sul working tree (non legge un commit)
   let validate = null;
   if (!opts.rev) {
-    const r = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '../mr-validate/mr-validate.mjs'), '--profile', 'light', base], { encoding: 'utf-8' });
+    const r = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '../mr-validate/mr-validate.mjs'), '--profile', 'light', base], { encoding: 'utf-8', env: { ...process.env, MR_LOG: '0' } });
     const m = (r.stdout || '').match(/\|\s*(\d+) errori\s*\|\s*(\d+) warning/);
     validate = m ? { errori: Number(m[1]), warning: Number(m[2]) } : { errori: 0, warning: 0, nota: 'nessun doc con frontmatter' };
   }
@@ -1278,6 +1279,7 @@ function main() {
     console.error('Indica almeno un doc o una cartella');
     return 2;
   }
+  contaUso(opts.cmd); // 0.6-z41: conteggio locale d'uso (seconda eccezione, CLAUDE.md); mai errori, mai output
   const repoForName = (res, repo) => (name) => res.all.find((r) => r.root.split('/').pop() === name) || res.all[0] || repo;
   if (opts.cmd === 'claims') {
     const { meta, records, res, repo } = runClaims(opts);

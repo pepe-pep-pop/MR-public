@@ -136,7 +136,7 @@ created: YYYY-MM-DD         # date format
 ### 1.3 Campi globali opzionali (tutti i tipi)
 
 ```yaml
-status: active|draft|deprecated|superseded|paused   # default: active (v0.4 aggiunge paused)
+status: active|draft|deprecated|superseded|paused|done   # default: active (v0.4 aggiunge paused; 0.6-z42 aggiunge done = chiuso, storico)
 version: x.y.z                                # semver del documento (NON di mr_version)
 last_updated: YYYY-MM-DD                      # auto-aggiornato da mr-scanner se _content_hash cambia
 staleness_threshold: Nd | never               # ereditato da §1.1 se omesso
@@ -182,7 +182,7 @@ _propagated_from:                          # array opzionale, scritto da mr-scan
     date: YYYY-MM-DD                       # data della run dello scanner che ha rilevato il cambio
 ```
 
-**Stato implementazione (post Spike 6, 2026-04-12)**: `mr-scanner.mjs` **esiste ed è funzionante** in `tools/mr-scanner/mr-scanner.mjs`. I 4 file pilota di Spike 4/5 (`PPD_00.md`, `piano-RnD-app-00.md`, `ricerca-00-MR.md`, `PRD_MR_v0.1.md`) contengono ora i campi `_*` popolati dalla prima run dello scanner. Il validatore continua a tollerare la loro assenza nei file non ancora scansionati (retrocompatibilità).
+**Stato implementazione (post Spike 6, 2026-04-12)**: `mr-scanner.mjs` **esiste ed è funzionante** in `tools/mr-scanner/mr-scanner.mjs`. I 4 file pilota di Spike 4/5 (`PPD_00.md`, `piano-RnD-app-00.md`, `docs/report/2026-02/ricerca-00-MR.md`, `docs/archivio/2026/PRD_MR_v0.1.md`) contengono ora i campi `_*` popolati dalla prima run dello scanner. Il validatore continua a tollerare la loro assenza nei file non ancora scansionati (retrocompatibilità).
 
 **Precisazioni da Spike 6**:
 - **Formato `_content_hash`**: `sha256:` + i primi 12 char hex dello sha256 del body normalizzato. Non l'hash completo (64 char). Lo "short hash" è sufficiente per il rilevamento di cambi sostanziali e più leggibile nei file.
@@ -615,6 +615,6 @@ Idea per il futuro: un dashboard HTML statico generato da `mr-scanner.mjs` che m
 | `piano-RnD-app-00.md` | Piano R&D principale del progetto MR | Quando ti serve overview del progetto MR e dello stato dei suoi spike |
 | `log.md` | Storico cronologico delle sessioni R&D | Quando ti serve sapere "perché abbiamo deciso X il giorno Y" |
 | `PPD_00.md` | Product Proposal Document originale | Quando ti serve overview del *problema* che MR risolve, non del *come* |
-| `ricerca-00-MR.md` | Ricerca stato dell'arte | Quando ti serve overview di cosa esiste fuori e come MR si posiziona |
+| `docs/report/2026-02/ricerca-00-MR.md` | Ricerca stato dell'arte | Quando ti serve overview di cosa esiste fuori e come MR si posiziona |
 
 **Regola di lettura efficiente**: NON leggere tutti questi file all'inizio di ogni sessione. Leggi solo `matrix.md` (questo file) come prima cosa quando si parla di MR. Tutti gli altri sono caricati just-in-time, solo se rilevanti per il task corrente.

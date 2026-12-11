@@ -248,6 +248,14 @@ test('status paused (0.6-z5): nessun warning stale né «da aggiornare», freshn
   assert(/t\/sospeso .*paused/.test(r.out), 'freshness paused non mostrata');
 });
 
+test('status done (0.6-z42): ammesso, chiuso come deprecated (niente vincoli di tipo né «da aggiornare»)', () => {
+  const d = tmpDocs({ 'chiuso.md': 'id: t/chiuso\ntitle: "Comunicazione chiusa"\ntype: report\nowner: t\nstatus: done\nreview_needed: "vecchio"' });
+  const r = run('--profile', 'light', d);
+  rmSync(d, { recursive: true, force: true });
+  assert(r.code === 0, `exit atteso 0, ottenuto ${r.code}:\n${r.out.slice(0, 1500)}`);
+  assert(!/chiuso\.md: Schema/.test(r.out) && !/chiuso\.md: da aggiornare/.test(r.out), r.out.slice(0, 1500));
+});
+
 // backlog (0.6-z6): body con le sezioni dello schema standard
 function backlogBody(aggiornato) {
   return ['', '# App — backlog', '', '## In corso', '| ID | Cosa | Perché | Chi | Aggiornato | Link |', '|---|---|---|---|---|---|',

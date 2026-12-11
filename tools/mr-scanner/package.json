@@ -10,7 +10,7 @@
   },
   "scripts": {
     "scan": "node mr-scanner.mjs",
-    "test": "node test-propagate-staleness.mjs && node test-scanner-cli.mjs"
+    "test": "export MR_LOG=0 && node test-propagate-staleness.mjs && node test-scanner-cli.mjs"
   },
   "dependencies": {
     "gray-matter": "4.0.3"

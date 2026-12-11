@@ -33,6 +33,7 @@ node tools/mr/mr.mjs stato [<repo>] [--rev <c>] [--indice <f>]        # onboardi
 node tools/mr/mr.mjs indice [--write] [--indice <f>] [--ignore-dir <d>]  # indice dei doc dei workspace (0.6-z17)
 node tools/mr/mr.mjs trova <parole> [--owner o] [--type t] [--repo r] [--max n] [--testo] [--senza-rinnovo] [--json]  # ricerca nell'indice, in prova (0.6-z17); indice più vecchio di un giorno rigenerato (0.6-z24)
 node tools/mr/uso.mjs [--settimane n] [--tsv]                          # uso di MR a settimana dai transcript (0.6-z17)
+node tools/mr/uso.mjs --log [--mesi n]                              # totali dal log locale ~/.mr/uso/ per comando, casella e giorno (0.6-z41)
 ```
 
 Formati: `--format md|json`, e per `claims`/`scan` anche `--format segnalazione` (R11): una
@@ -314,6 +315,14 @@ lavora, non solo per chi mantiene i doc.
   MR, per settimana ISO e gruppo (`mr`, `arch`, `altri`); stampa solo numeri. È l'indicatore 5 della §12:
   `trova` + `impact` degli altri workspace sul totale delle loro invocazioni. `--tsv` per
   `mr-performance.tsv`, che tiene arch.
+- **Log locale d'uso** (0.6-z41, seconda eccezione alla regola `--write`, valida dal merge; `lib/registro-uso.mjs`): ogni
+  invocazione di un comando `mr`, di `giro` o di `mr-validate` incrementa una riga `giorno<TAB>comando<TAB>casella<TAB>n` in
+  `~/.mr/uso/AAAA-MM.tsv` (`MR_USO_DIR` per i test; giorno UTC). Mai argomenti, path, parole cercate o output.
+  Casella: `MR_CASELLA`, altrimenti il nome della cartella radice del repo git corrente, altrimenti `-`.
+  Cartella 700, file 600; nessun log dalla cartella di IUD; `MR_LOG=0` lo spegne; gli errori del log sono silenziosi e non
+  cambiano exit code né output. `mr stato` lancia `mr-validate` con `MR_LOG=0`, così non conta due volte.
+  `node tools/mr/uso.mjs --log [--mesi n]` stampa i totali (sola lettura, nessun transcript): complementare a `uso.mjs`
+  senza `--log`, che conta dai transcript solo le chiamate degli agenti e ha le misure «vuote» e «doc aperto dopo».
 - **Skill globale `chi-sa-cosa`** (`skill-globali/chi-sa-cosa/SKILL.md`): usa `mr trova` e la rubrica
   della posta per rispondere «leggi questo doc» o «scrivi a questa casella».
 
@@ -342,6 +351,34 @@ Tutti e tre leggono soltanto, tranne `rivisto --write`.
 segnalazioni con prova di deriva, le «Ancore in deriva» e la «Salute dei doc»: copertura del
 frontmatter, «in PR aperte», vecchi, da aggiornare, sospesi. Opzioni e regole sono nell'intestazione
 del file e nella skill `mr-giro`.
+
+**Verifica automatica** (0.6-z45, `lib/verifica.mjs`): ogni segnalazione ha un esito e un motivo breve, da git in sola
+lettura (nessun fetch). `probabile vera`: una causa è un commit del repo del doc e il doc, nel testo (i commit di solo
+frontmatter non contano, come in `mr date`), è fermo da prima. `da verificare`: doc forse chiuso (data, cutover,
+migrazione, richiesta, spec o design nel nome o nel titolo, fermo da più di 30 giorni prima della causa) e ogni altro
+caso. `probabile falso positivo`: nessuna affermazione con causa, o doc aggiornato dopo la causa per tutte; vanno in
+«Appendice: probabili falsi positivi (verifica automatica)» e non contano tra le segnalazioni. Nel report: la riga
+`##### Verifica automatica: <esito> — <motivo>` per segnalazione e la riga stabile `Verifica automatica: probabile vera N
+· da verificare N · probabile falso positivo N · probabili falsi positivi in appendice: N.`; nella lista per workspace
+l'esito sta nella colonna motivo delle righe aperte (`auto: …`). `--senza-verifica` la spegne. Test: `test-verifica.mjs`.
+
+**Lista mensile per workspace** (0.6-z44): quando il giro scrive il suo report (`--write` o `--out`),
+scrive accanto `AAAA-MM-GG-per-workspace.md` (per `<dir>/2026-12-11.md`: `<dir>/2026-12-11-per-workspace.md`).
+Senza `--write`/`--out` non scrive niente; `--senza-lista` la salta.
+- **Contenuto:** frontmatter MR light (`generato_da: giro.mjs`, quindi fuori dal giro), una riga di totali
+  a colonna 0 (`Lista: aperte N · nuove N · chiuse nel mese N · ignorate N · non è mio N · età media delle
+  aperte N mesi.`, per la Plancia) e una sezione per workspace, con la casella se la nota dell'indice di arch
+  dice `casella: <x>` (oggi non lo dice: si scrive solo il workspace). Colonne: `chiave` (hash di repo, path
+  del doc e tipo, stabile tra i giri), `doc`, `segnalazione` (stesso riassunto e stessa censura del report),
+  `stato`, `motivo`, `dal`, `mesi`. In fondo le quattro strade di `docs/protocollo-uso-mr.md` §3.
+- **Stati dalla lista precedente** (`--lista-precedente <f>`, di default la `*-per-workspace.md` più
+  recente della cartella con data minore): `ignorata` con motivo e `non è mio` si portano avanti com'erano,
+  anche se il segnale resta; `aperta` con segnale resta aperta (`dal` invariato, `mesi` ricalcolati); `aperta`
+  senza segnale diventa `chiusa`, con «doc corretto (commit <sha7>)» se c'è un commit sul doc dopo la data della
+  lista precedente, altrimenti «segnale sparito senza modifiche al doc»; le `chiusa` del giro scorso non si
+  riportano; le nuove sono `aperta`. Un doc in una PR aperta non entra come nuovo, e se era aperto resta aperto
+  con «in correzione (PR)». I repo non letti in questo giro (`--only`, errori) lasciano le loro righe com'erano.
+- **A mano:** si cambiano `stato` e `motivo` (spazi e righe aggiunte non fanno male). Non la `chiave`.
 
 **Elenchi di esclusione e file saltati** (0.6-z40, R12 e R13): il giro conta le righe di ogni elenco che
 toglie segnalazioni, cioè i `<workspace>.ignore` dell'allow-list centrale (`--ignore-dir`) e i

@@ -3,7 +3,7 @@
  * giro.mjs — giro settimanale: claim check sui workspace attivi, un solo report per arch
  * (report/0.6-f/regole.md §4, decisione 4 del maintainer).
  *
- *   node tools/mr/giro.mjs [--indice <file>] [--only <slug>]... [--exclude <slug>]... [--fetch] [--locale] [--ignore-dir <dir>] [--senza-pr] [--senza-indice] [--write | --out <file>]
+ *   node tools/mr/giro.mjs [--indice <file>] [--only <slug>]... [--exclude <slug>]... [--fetch] [--locale] [--ignore-dir <dir>] [--senza-pr] [--senza-indice] [--senza-lista] [--senza-verifica] [--lista-precedente <file>] [--write | --out <file>]
  *   node tools/mr/giro.mjs --precisione [--giro-dir <dir> | --file <report>...]
  *   node tools/mr/giro.mjs --precisione-ancore [--giro-dir <dir> | --file <report>...]
  *
@@ -45,6 +45,11 @@
  * - indice dei doc (0.6-z17): un giro completo (senza --only/--exclude) con --write o --out riscrive
  *   anche ~/.mr/indice/INDICE_DOC.tsv (MR_INDICE_DIR), come `mr indice --write`; --senza-indice no.
  *
+ * - lista mensile (0.6-z44): con --write o --out il giro scrive accanto al report `AAAA-MM-GG-per-workspace.md`
+ *   (lib/lista.mjs): una riga per segnalazione, con stato aperta/chiusa/ignorata/non è mio, letto dalla lista
+ *   precedente (`--lista-precedente <f>`, di default la più recente della cartella con data minore). Senza
+ *   --write/--out non scrive niente; `--senza-lista` la salta.
+ *
  * Exit: 0 eseguito, 2 errore d'uso (indice mancante).
  */
 
@@ -70,6 +75,9 @@ import { RepoMap } from './lib/repomap.mjs';
 import { AltriRepo, reposPerCausa } from './lib/altri.mjs';
 import { ghEsegui, nomeCanonico } from './lib/remote.mjs';
 import { costruisciIndice, scriviIndice } from './lib/indicedoc.mjs';
+import { contaUso } from './lib/registro-uso.mjs';
+import { chiaveSegnalazione, riassunto, parseLista, avanza, scriviLista, dataDaNome, totali } from './lib/lista.mjs';
+import { verificaSegnalazione, rigaVerifica, contaEsiti } from './lib/verifica.mjs';
 import { nomiLetti, nomiEsempi, nomiNeiDoc, confrontoEnv, loadEnvConfig, envFileEsterni } from './lib/env.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -95,6 +103,9 @@ function parseArgs(argv) {
     else if (a === '--ignore-dir') o.ignoreDir = argv[++i];
     else if (a === '--senza-pr') o.senzaPr = true;
     else if (a === '--senza-indice') o.senzaIndice = true;
+    else if (a === '--senza-lista') o.senzaLista = true;
+    else if (a === '--senza-verifica') o.senzaVerifica = true;
+    else if (a === '--lista-precedente') o.listaPrecedente = argv[++i];
     else if (a === '--write') o.write = true;
     else if (a === '--precisione') o.precisione = true;
     else if (a === '--precisione-ancore') o.precisioneAncore = true;
@@ -351,8 +362,7 @@ function runGiro(o) {
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const rows = [];
-  const blocks = [];
+  let rows = [];
   const notes = [];
   saltatiOltreLimite.clear(); // R13: i file saltati si contano per giro
   const escludi = []; // R12: righe escluse per elenco {slug, repo, fonte, tipi, righe}
@@ -363,6 +373,8 @@ function runGiro(o) {
   let generatiN = 0; // doc con generato_da: fuori dal giro (0.6-z38)
   let affermazioni = 0;
   const refs = []; // [{slug, repo, ...repoRef}]
+  const radici = new Map(); // `slug/repo` → {root, rev}: per la lista (0.6-z44)
+  const letti = new Set(); // `slug/repo` letti senza errori
   const inCorrezione = []; // [{id, prs}] segnalazioni su doc toccati da una PR aperta (0.6-q)
   // ancore e code_refs (0.6-s): conteggio a parte, mai sommato alle segnalazioni
   const ancore = []; // righe in deriva, spostate, mancanti, non risolvibili
@@ -588,6 +600,8 @@ function runGiro(o) {
         continue;
       }
       reposRead++;
+      letti.add(`${w.slug}/${repoName}`);
+      radici.set(`${w.slug}/${repoName}`, { root: r.root, rev: view.rev });
       for (const a of out.appendix) appendix.push({ ...a, id: `${w.slug}/${repoName}/${a.doc}` });
       const prs = o.senzaPr ? null : openPrFiles(r.root);
       if (prs && !prs.ok) prNotes.set(`${w.slug}/${repoName}`, prs.note);
@@ -605,13 +619,12 @@ function runGiro(o) {
         const inPr = prs?.files.get(s2.doc);
         if (inPr) {
           // già in correzione: fuori dalle prodotte, elencata a parte
-          inCorrezione.push({ id, prs: inPr, slug: prs.slug, affermazioni: s2.affermazioni });
+          inCorrezione.push({ id, prs: inPr, slug: prs.slug, affermazioni: s2.affermazioni, ws: w.slug, repo: repoName, doc: s2.doc });
           continue;
         }
         affermazioni += s2.affermazioni;
-        rows.push({ id, slug: w.slug, repo: repoName, doc: s2.doc, affermazioni: s2.affermazioni, severita: s2.severita });
         // titoli interni della segnalazione sotto il titolo del blocco (### id): niente ## nel report
-        blocks.push(`### ${id}\n\n${s2.testo.replace(/^# /m, '#### ').replace(/^## /gm, '##### ')}`);
+        rows.push({ id, slug: w.slug, repo: repoName, doc: s2.doc, affermazioni: s2.affermazioni, severita: s2.severita, testo: s2.testo, corpo: s2.testo.replace(/^# /m, '#### ').replace(/^## /gm, '##### ') });
       }
     }
     // elenchi env (0.6-z9): per ogni repo del workspace, anche senza doc (cta-backend), contro i suoi
@@ -640,10 +653,31 @@ function runGiro(o) {
     }
   }
 
+  // verifica automatica (0.6-z45): esito e motivo per ogni segnalazione; i probabili falsi positivi escono
+  // dalle prodotte e vanno in appendice
+  let fpRows = [];
+  if (!o.senzaVerifica) {
+    for (const r of rows) {
+      const rd = radici.get(`${r.slug}/${r.repo}`);
+      try {
+        r.verifica = rd ? verificaSegnalazione(r, rd) : { esito: 'da verificare', motivo: 'repo non letto' };
+      } catch (err) {
+        r.verifica = { esito: 'da verificare', motivo: `verifica non riuscita (${String(err.message).split('\n')[0]})` };
+      }
+    }
+    fpRows = rows.filter((r) => r.verifica.esito === 'probabile falso positivo');
+    rows = rows.filter((r) => r.verifica.esito !== 'probabile falso positivo');
+    affermazioni = rows.reduce((a, r) => a + r.affermazioni, 0);
+  }
+  const esitiVer = contaEsiti([...rows, ...fpRows]);
+  const blocks = rows.map((r) => `### ${r.id}\n\n${r.verifica ? rigaVerifica(r.verifica) + '\n\n' : ''}${r.corpo}`);
+
   const L = [];
   L.push(`# Giro settimanale MR — ${today}`, '', NON_BLOCCA, '');
   L.push(`Tool: \`mr ${MR_VERSION}\`, \`mr claims --format segnalazione\`, sola lettura. Indice: \`${o.indice}\` (letto, non modificato).`);
   L.push(`Workspace letti: ${chosen.length} · repo letti: ${reposRead} · segnalazioni: ${rows.length} · affermazioni con prova di deriva: ${affermazioni}.`);
+  if (o.senzaVerifica) L.push('Verifica automatica: non eseguita (`--senza-verifica`).');
+  else L.push(`Verifica automatica: probabile vera ${esitiVer['probabile vera']} · da verificare ${esitiVer['da verificare']} · probabile falso positivo ${esitiVer['probabile falso positivo']} · probabili falsi positivi in appendice: ${fpRows.length}.`);
   L.push(`Ancore (conteggio a parte, sezione «Ancore in deriva»): ${ancoreStat.lette} lette in ${ancoreStat.docs.size} doc · da rileggere: ${ancore.length}.`);
   {
     const v = salute.reduce((a, x) => a + x.vivi, 0);
@@ -688,6 +722,14 @@ function runGiro(o) {
   L.push(...sezioneSalute(salute));
   L.push(...sezioneEnv(elenchiEnv));
   L.push(...sezioneEscluse(escludi, [...saltatiOltreLimite.values()]));
+  if (!o.senzaVerifica) {
+    L.push('## Appendice: probabili falsi positivi (verifica automatica)', '', 'Segnalazioni che la verifica automatica (`lib/verifica.mjs`, solo git in sola lettura) giudica probabili falsi positivi: non sono tra le prodotte, non hanno esito e non entrano nella lista per workspace. Se una è vera, scrivilo ad arch con il commit: serve a tarare le regole.', '');
+    if (fpRows.length) {
+      L.push('| id | doc | affermazioni | motivo |', '|---|---|---|---|');
+      for (const r of fpRows) L.push(`| ${cell(r.id)} | ${cell(r.doc)} | ${r.affermazioni} | ${cell(r.verifica.motivo)} |`);
+    } else L.push('Nessuna.');
+    L.push('');
+  }
   L.push('## Appendice — non conteggiata', '', 'Affermazioni not_found senza prova di deriva (mai esistite nel codice, o vivono in un altro sistema), scartate da una regola (tra parentesi: storico, verbo «…» legato al nome, planned, negato, esempio, opzione) o di un tipo fuori dal giro (tipo). Non sono segnalazioni e non hanno esito.', '');
   const byDoc = new Map();
   for (const a of appendix) {
@@ -698,6 +740,7 @@ function runGiro(o) {
   L.push('');
   const report = L.join('\n');
 
+  let fileReport = null;
   if (o.out) {
     // file scelto da chi lancia il giro (arch: la sua cartella di valutazioni); non sovrascrive
     if (existsSync(o.out)) {
@@ -706,6 +749,7 @@ function runGiro(o) {
     }
     mkdirSync(dirname(resolve(o.out)), { recursive: true });
     writeFileSync(o.out, report + '\n', 'utf-8');
+    fileReport = resolve(o.out);
     console.log(`scritto: ${o.out} (${rows.length} segnalazioni)`);
   } else if (o.write) {
     const dir = o.giroDir || GIRO_DIR;
@@ -714,9 +758,23 @@ function runGiro(o) {
     let file = join(dir, `${today}.md`);
     for (let n = 2; existsSync(file); n++) file = join(dir, `${today}-${n}.md`);
     writeFileSync(file, report + '\n', 'utf-8');
+    fileReport = file;
     console.log(`scritto: ${relative(process.cwd(), file)} (${rows.length} segnalazioni)`);
   } else {
     console.log(report);
+  }
+  // lista mensile per workspace (0.6-z44): solo se il giro ha scritto il suo report
+  if (fileReport && !o.senzaLista) {
+    try {
+      const esito = scriviListaGiro({ o, fileReport, today, rows, inCorrezione, radici, letti, all });
+      if (esito.errore) {
+        console.error(esito.errore);
+        return 2;
+      }
+      console.log(`lista per workspace: ${esito.file} (${esito.t.aperte} aperte · ${esito.t.nuove} nuove · ${esito.t.chiuse} chiuse · ${esito.t.ignorate} ignorate · ${esito.t.nonMio} non è mio)`);
+    } catch (err) {
+      console.error(`lista per workspace non scritta: ${String(err.message).split('\n')[0]}`);
+    }
   }
   // indice dei doc (0.6-z17): solo da un giro completo che scrive il suo report, così un giro parziale
   // non lascia un indice con metà dei workspace
@@ -729,6 +787,62 @@ function runGiro(o) {
     }
   }
   return 0;
+}
+
+/** casella del proprietario di uno slug, se l'indice di arch la dà nella nota (`casella: x`); altrimenti niente */
+function caselleDaIndice(testo) {
+  const m = new Map();
+  for (const l of testo.split('\n')) {
+    const r = l.match(/^\|\s*`([^`]+)`\s*\|[^|]*\|[^|]*\|([^|]*)\|/);
+    const c = r && r[2].match(/\bcasella\s*[:=]\s*`?([a-z0-9_-]+)`?/i);
+    if (c) m.set(r[1], c[1]);
+  }
+  return m;
+}
+
+/**
+ * lista mensile (0.6-z44): `<dir>/AAAA-MM-GG.md` → `<dir>/AAAA-MM-GG-per-workspace.md`. La data del giro è
+ * quella del nome del file se c'è, altrimenti oggi. Lista precedente: `--lista-precedente`, o la
+ * `*-per-workspace.md` più recente della stessa cartella con data minore.
+ */
+function scriviListaGiro({ o, fileReport, today, rows, inCorrezione, radici, letti }) {
+  const nome = basename(fileReport);
+  const dir = dirname(fileReport);
+  const oggi = dataDaNome(nome) || today;
+  const file = join(dir, nome.replace(/\.md$/, '') + '-per-workspace.md');
+  if (existsSync(file)) return { errore: `esiste già: ${file} (la lista non si sovrascrive)` };
+  let prevFile = null;
+  if (o.listaPrecedente) {
+    if (!existsSync(o.listaPrecedente)) return { errore: `lista precedente non trovata: ${o.listaPrecedente}` };
+    prevFile = resolve(o.listaPrecedente);
+  } else {
+    const cand = readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}(-\d+)?-per-workspace\.md$/.test(f) && dataDaNome(f) < oggi).sort();
+    if (cand.length) prevFile = join(dir, cand[cand.length - 1]);
+  }
+  const prev = prevFile ? parseLista(readFileSync(prevFile, 'utf-8')) : [];
+  const dataPrev = prevFile ? dataDaNome(basename(prevFile)) : null;
+  const attuali = rows.map((r) => ({ chiave: chiaveSegnalazione(r.repo, r.doc), slug: r.slug, repo: r.repo, doc: r.doc, seg: riassunto(r.testo, r.affermazioni) }));
+  const inPr = new Set(inCorrezione.map((x) => chiaveSegnalazione(x.repo, x.doc)));
+  const commitDopo = (riga) => {
+    const rd = radici.get(`${riga.slug}/${riga.repo}`);
+    if (!rd || !dataPrev || !riga.doc) return null;
+    try {
+      const out = git(rd.root, ['log', '-1', '--format=%h', `--after=${dataPrev}T23:59:59`, rd.rev || 'HEAD', '--', riga.doc]).trim();
+      return /^[0-9a-f]{7,}$/.test(out) ? out.slice(0, 7) : null;
+    } catch {
+      return null;
+    }
+  };
+  const { righe } = avanza(prev, attuali, { oggi, inCorrezione: inPr, letto: (s, r) => letti.has(`${s}/${r}`), commitDopo });
+  // verifica automatica (0.6-z45): l'esito va nel motivo delle righe aperte senza un motivo scritto a mano
+  const ver = new Map(rows.filter((r) => r.verifica).map((r) => [chiaveSegnalazione(r.repo, r.doc), r.verifica]));
+  for (const r of righe) {
+    const v = ver.get(r.chiave);
+    if (v && r.stato === 'aperta' && (!r.motivo.trim() || r.motivo.startsWith('auto:'))) r.motivo = `auto: ${v.esito} (${v.motivo})`;
+  }
+  const caselle = caselleDaIndice(readFileSync(o.indice, 'utf-8'));
+  writeFileSync(file, scriviLista(righe, { oggi, precedente: dataPrev, caselle, tool: `mr ${MR_VERSION}` }) + '\n', 'utf-8');
+  return { file, t: totali(righe, oggi) };
 }
 
 /**
@@ -951,6 +1065,7 @@ if (invokedDirectly) {
     console.error(o.error);
     process.exitCode = 2;
   } else {
+    contaUso('giro'); // 0.6-z41: conteggio locale d'uso (seconda eccezione, CLAUDE.md); mai errori, mai output
     try {
       process.exitCode = o.precisioneAncore ? runPrecisioneAncore(o) : o.precisione ? runPrecisione(o) : runGiro(o);
     } catch (err) {
