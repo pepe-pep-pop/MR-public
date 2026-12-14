@@ -766,7 +766,7 @@ function runGiro(o) {
   // lista mensile per workspace (0.6-z44): solo se il giro ha scritto il suo report
   if (fileReport && !o.senzaLista) {
     try {
-      const esito = scriviListaGiro({ o, fileReport, today, rows, inCorrezione, radici, letti, all });
+      const esito = scriviListaGiro({ o, fileReport, today, rows, inCorrezione, radici, letti, all, fpRows });
       if (esito.errore) {
         console.error(esito.errore);
         return 2;
@@ -805,7 +805,7 @@ function caselleDaIndice(testo) {
  * quella del nome del file se c'è, altrimenti oggi. Lista precedente: `--lista-precedente`, o la
  * `*-per-workspace.md` più recente della stessa cartella con data minore.
  */
-function scriviListaGiro({ o, fileReport, today, rows, inCorrezione, radici, letti }) {
+function scriviListaGiro({ o, fileReport, today, rows, inCorrezione, radici, letti, fpRows = [] }) {
   const nome = basename(fileReport);
   const dir = dirname(fileReport);
   const oggi = dataDaNome(nome) || today;
@@ -833,7 +833,9 @@ function scriviListaGiro({ o, fileReport, today, rows, inCorrezione, radici, let
       return null;
     }
   };
-  const { righe } = avanza(prev, attuali, { oggi, inCorrezione: inPr, letto: (s, r) => letti.has(`${s}/${r}`), commitDopo });
+  // 0.6-z46: una riga aperta che ora è un probabile falso positivo non si chiude come «segnale sparito»
+  const falsiPositivi = new Map(fpRows.map((r) => [chiaveSegnalazione(r.repo, r.doc), String(r.verifica?.motivo || '').replace(/\|/g, '/').slice(0, 120)]));
+  const { righe } = avanza(prev, attuali, { oggi, inCorrezione: inPr, letto: (s, r) => letti.has(`${s}/${r}`), commitDopo, falsiPositivi });
   // verifica automatica (0.6-z45): l'esito va nel motivo delle righe aperte senza un motivo scritto a mano
   const ver = new Map(rows.filter((r) => r.verifica).map((r) => [chiaveSegnalazione(r.repo, r.doc), r.verifica]));
   for (const r of righe) {

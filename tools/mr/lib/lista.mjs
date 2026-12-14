@@ -102,12 +102,13 @@ export function parseLista(testo) {
  *   oggi: 'AAAA-MM-GG' (data del giro),
  *   inCorrezione: Set<chiave> (segnalazioni su doc in una PR aperta),
  *   letto: (slug, repo) => bool  (il repo è stato letto in questo giro: altrimenti le righe passano com'erano),
- *   commitDopo: (riga) => string|null  (sha7 di un commit sul doc dopo la lista precedente, o null)
+ *   commitDopo: (riga) => string|null  (sha7 di un commit sul doc dopo la lista precedente, o null),
+ *   falsiPositivi: Map<chiave, motivo>  (0.6-z46: segnalazioni che la verifica automatica ha messo in appendice)
  * }
  * @returns {{righe: object[], chiuseOra: number}}
  */
 export function avanza(prev, attuali, opts) {
-  const { oggi, inCorrezione = new Set(), letto = () => true, commitDopo = () => null } = opts;
+  const { oggi, inCorrezione = new Set(), letto = () => true, commitDopo = () => null, falsiPositivi = new Map() } = opts;
   const aChiave = new Map(attuali.map((a) => [a.chiave, a]));
   const righe = [];
   const viste = new Set();
@@ -133,6 +134,10 @@ export function avanza(prev, attuali, opts) {
       righe.push({ ...base, seg: a.seg, stato: 'aperta', motivo: inCorrezione.has(p.chiave) ? MOTIVO_PR : motivo, nuova: false });
     } else if (inCorrezione.has(p.chiave)) {
       righe.push({ ...base, seg: p.seg, stato: 'aperta', motivo: MOTIVO_PR, nuova: false });
+    } else if (falsiPositivi.has(p.chiave)) {
+      // 0.6-z46: il segnale c'è ancora, ma la verifica automatica l'ha messo in appendice. Non è chiusa:
+      // diventa ignorata con il motivo automatico, che il proprietario o mr confermano o correggono a mano
+      righe.push({ ...base, seg: p.seg, stato: 'ignorata', motivo: `auto: probabile falso positivo (${falsiPositivi.get(p.chiave)}), da confermare`, nuova: false });
     } else {
       const sha = commitDopo(p);
       righe.push({ ...base, seg: p.seg, stato: 'chiusa', motivo: sha ? `doc corretto (commit ${sha})` : 'segnale sparito senza modifiche al doc', nuova: false });

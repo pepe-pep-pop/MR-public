@@ -49,6 +49,7 @@ matter.stringify = (content, data) => grayMatter.stringify(content, data, MATTER
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { collectMarkdownArgs, findRepoRoot } from '../lib/discover.mjs';
+import { gitSicuro } from '../lib/git-sicuro.mjs';
 import { shaNonRisolti } from '../lib/redazioni.mjs';
 import { bloccoMr, testoIlleggibile } from '../lib/illeggibile.mjs';
 import { vociFerme, sogliaBacklog, descriviFerme } from '../lib/backlog.mjs';
@@ -198,6 +199,34 @@ class ValidationReport {
     console.log(sep + '\n');
     return exitCode;
   }
+}
+
+// 0.6-z46: un riferimento che non è tra i file validati si cerca negli altri doc del repo git
+// (`git grep` sui .md tracciati, configurazione sicura, sola lettura). Caso tipico: un agente
+// valida un solo file (`mr-validate <doc>`) e il doc da cui dipende sta nello stesso repo:
+// prima era «Riferimento rotto», un FAIL falso. Il frontmatter del file trovato deve dire
+// proprio quell'id; se git non c'è o fallisce, il riferimento resta rotto come prima.
+function idNeiRepo(ids, mdFiles) {
+  const trovati = new Set();
+  const cercati = [...ids].filter((id) => /^[a-z0-9][a-z0-9/_.-]*$/i.test(id));
+  if (!cercati.length) return trovati;
+  const radici = new Set();
+  for (const f of mdFiles) { const r = findRepoRoot(dirname(resolve(f))); if (r) radici.add(r); }
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = `^id:[[:space:]]*['"]?(${cercati.map(esc).join('|')})['"]?[[:space:]]*$`;
+  for (const radice of radici) {
+    let out = '';
+    try {
+      out = gitSicuro(radice, ['grep', '-l', '-E', pattern, '--', '*.md', '*.mdx'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 });
+    } catch { continue; } // exit 1 = nessun file, o git assente
+    for (const rel of out.split('\n').filter(Boolean)) {
+      try {
+        const id = grayMatter(readFileSync(join(radice, rel), 'utf8')).data?.id;
+        if (typeof id === 'string' && cercati.includes(id)) trovati.add(id);
+      } catch { /* frontmatter non leggibile: non conta */ }
+    }
+  }
+  return trovati;
 }
 
 // ── Validazione ──
@@ -368,6 +397,16 @@ function validate(mdFiles, baseDir, profile = 'full', erroriExtra = []) {
       : (data.required_by || []).length;
 
   // 3. Validazione cross-document
+  // 0.6-z46: gli id citati e assenti dal set validato si cercano nel resto del repo
+  const mancanti = new Set();
+  for (const [, { data }] of registry) {
+    for (const field of ['depends_on', 'required_by', 'related_to', 'propagate_staleness_to']) {
+      for (const entry of data[field] || []) if (entry?.id && !allIds.has(entry.id)) mancanti.add(entry.id);
+    }
+    if (data.superseded_by !== undefined && !allIds.has(String(data.superseded_by))) mancanti.add(String(data.superseded_by));
+  }
+  const nelRepo = mancanti.size ? idNeiRepo(mancanti, mdFiles) : new Set();
+  const esiste = (id) => allIds.has(id) || nelRepo.has(id);
   for (const [id, { data, file }] of registry) {
 
     // ── Livello 2: Integrità referenziale ──
@@ -375,7 +414,7 @@ function validate(mdFiles, baseDir, profile = 'full', erroriExtra = []) {
     for (const field of relFields) {
       if (!data[field]) continue;
       for (const entry of data[field]) {
-        if (!allIds.has(entry.id)) {
+        if (!esiste(entry.id)) {
           const strength = entry.strength || (field === 'related_to' ? 'weak' : 'strong');
           if (strength === 'strong') {
             report.error(file, `Riferimento rotto (${field}): "${entry.id}" non esiste nel registry`);
@@ -391,7 +430,7 @@ function validate(mdFiles, baseDir, profile = 'full', erroriExtra = []) {
       const target = String(data.superseded_by);
       if (!/^[a-z0-9][a-z0-9/_-]*[a-z0-9]$/.test(target)) {
         report.error(file, `superseded_by: "${target}" non è un id valido`);
-      } else if (!allIds.has(target)) {
+      } else if (!esiste(target)) {
         report.error(file, `Riferimento rotto (superseded_by): "${target}" non esiste nel registry`);
       } else if (target === id) {
         report.error(file, `superseded_by punta al documento stesso`);

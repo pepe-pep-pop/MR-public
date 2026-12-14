@@ -248,6 +248,21 @@ test('status paused (0.6-z5): nessun warning stale né «da aggiornare», freshn
   assert(/t\/sospeso .*paused/.test(r.out), 'freshness paused non mostrata');
 });
 
+test('depends_on verso un doc dello stesso repo git non validato (0.6-z46): risolto; id assente: errore', () => {
+  const d = tmpDocs({
+    'a.md': 'id: t/a\ntitle: "A"\ntype: guide\nowner: t\nstatus: active\ndepends_on:\n  - id: t/b\n    reason: "prova"',
+    'b.md': 'id: t/b\ntitle: "B"\ntype: guide\nowner: t\nstatus: active',
+    'c.md': 'id: t/c\ntitle: "C"\ntype: guide\nowner: t\nstatus: active\ndepends_on:\n  - id: t/inesistente\n    reason: "prova"',
+  });
+  const g = (...a) => spawnSync('git', ['-C', d, ...a], { encoding: 'utf-8' });
+  g('init', '-q'); g('add', 'a.md', 'b.md', 'c.md');
+  const ra = run('--profile', 'light', join(d, 'a.md'));
+  const rc = run('--profile', 'light', join(d, 'c.md'));
+  rmSync(d, { recursive: true, force: true });
+  assert(ra.code === 0 && !/Riferimento rotto/.test(ra.out), `a.md da solo deve passare:\n${ra.out.slice(0, 1500)}`);
+  assert(rc.code === 1 && /Riferimento rotto \(depends_on\): "t\/inesistente"/.test(rc.out), `c.md: errore atteso:\n${rc.out.slice(0, 1500)}`);
+});
+
 test('status done (0.6-z42): ammesso, chiuso come deprecated (niente vincoli di tipo né «da aggiornare»)', () => {
   const d = tmpDocs({ 'chiuso.md': 'id: t/chiuso\ntitle: "Comunicazione chiusa"\ntype: report\nowner: t\nstatus: done\nreview_needed: "vecchio"' });
   const r = run('--profile', 'light', d);

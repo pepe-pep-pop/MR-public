@@ -123,6 +123,19 @@ test('avanzamento: tutte le strade, su dati finti', () => {
   assert(q.stato === 'aperta' && q.motivo === 'in correzione (PR)', 'aperta senza segnale ma in PR: resta aperta, in correzione');
 });
 
+test('avanzamento (0.6-z46): aperta diventata probabile falso positivo → ignorata con motivo automatico, non chiusa', () => {
+  const prev = parseLista(listaPrev);
+  const fp = new Map([['aaaaaaaa', 'doc aggiornato dopo la causa']]);
+  const { righe, chiuseOra } = avanza(prev, [], { oggi: '2026-02-10', letto: (s) => s === 'alfa', commitDopo: () => null, falsiPositivi: fp });
+  const r = (k) => righe.find((x) => x.chiave === k);
+  assert(r('aaaaaaaa').stato === 'ignorata' && r('aaaaaaaa').motivo === 'auto: probabile falso positivo (doc aggiornato dopo la causa), da confermare', JSON.stringify(r('aaaaaaaa')));
+  assert(r('eeeeeeee').stato === 'chiusa', 'le altre senza segnale si chiudono come prima');
+  assert(chiuseOra === 1, `chiuse ${chiuseOra}`);
+  // la riga ignorata con il motivo automatico si porta avanti al giro dopo, come ogni ignorata con motivo
+  const dopo = avanza(righe.filter((x) => x.stato !== 'chiusa'), [], { oggi: '2026-03-10', letto: () => true });
+  assert(dopo.righe.find((x) => x.chiave === 'aaaaaaaa').stato === 'ignorata', 'portata avanti');
+});
+
 test('avanzamento: chiusa con commit, chiusa senza, repo non letto resta com\'era', () => {
   const prev = parseLista(listaPrev);
   const { righe, chiuseOra } = avanza(prev, [], { oggi: '2026-02-10', letto: (s) => s === 'alfa', commitDopo: (p) => (p.chiave === 'aaaaaaaa' ? 'abc1234' : null) });
