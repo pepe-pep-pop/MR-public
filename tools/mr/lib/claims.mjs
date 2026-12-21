@@ -41,7 +41,7 @@ export function parseIgnore(text) {
     .map((raw) => {
       const fonte = (raw.match(/\s#\s*(.*)$/) || [])[1]?.trim();
       const l = raw.replace(/\s+#.*$/, '').trim();
-      const m = l.match(/^(path|env|table|endpoint|command|symbol|identifier|doc|storico|esterno|codice|personali|registro|indice-repo|indice):(.+)$/);
+      const m = l.match(/^(path|env|table|endpoint|command|symbol|identifier|doc|storico|esterno|codice|personali|registro|strumento|indice-repo|indice):(.+)$/);
       if (m && m[1] === 'esterno') return { kind: 'esterno', re: wildcardToRegex(m[2]), ...(fonte ? { fonte } : {}) };
       // 0.6-z39 (E): `indice-repo:<percorso assoluto>` tiene anche il valore letterale
       if (m && m[1] === 'indice-repo') return { kind: 'indice-repo', re: wildcardToRegex(m[2]), valore: m[2].trim() };

@@ -58,7 +58,7 @@ import { proposeLinks, insertAnchors } from './lib/suggest.mjs';
 import { REDAZIONI_FILE, parseRedazioni, commitsDelFile, dateDaCommit, soloFrontmatterGit, dateImport, commitsDiTutti, dateDiTutti } from './lib/date.mjs';
 import { toJson, toMarkdown, scanToMarkdown, summarizeRefs, impactToMarkdown, ancoraToccata, NON_BLOCCA, recordMostrabile } from './lib/report.mjs';
 
-export const MR_VERSION = '0.6.0-z46';
+export const MR_VERSION = '0.6.0-z47';
 const COMMANDS = ['claims', 'scan', 'impact', 'verify', 'suggest-links', 'remap', 'coverage', 'rivisto', 'date', 'vivi', 'env', 'stato', 'indice', 'trova'];
 const WRITERS = new Set(['verify', 'suggest-links', 'remap', 'rivisto', 'indice']);
 
@@ -1116,7 +1116,7 @@ function indiceToMarkdown(m) {
   const L = [`# Indice dei doc — ${m.doc} doc in ${m.workspace} workspace`, ''];
   L.push(`Vivi: ${m.vivi} · storici: ${m.doc - m.vivi} · con frontmatter MR: ${m.con_frontmatter} · ${m.ms} ms`);
   const ex = Object.entries(m.esclusi).map(([k, n]) => `${k} ${n}`).join(', ');
-  L.push(`Esclusi: ${ex || 'nessuno'} (solo .md, e i .tsv nominati da una regola registro:; mai CSV o export).`);
+  L.push(`Esclusi: ${ex || 'nessuno'} (solo .md, i .tsv nominati da una regola registro: e il commento di testa dei file nominati da una regola strumento:; mai CSV o export).`);
   L.push(`Allow-list centrale: ${m.allow_list ? `\`${m.allow_list}\`` : 'nessuna'}.`);
   if (m.note.length) L.push('', 'Note:', ...m.note.map((n) => `- ${n}`));
   L.push('', m.scritto ? `Scritto: \`${m.file}\`. Cerca con \`mr trova <parole>\`.` : `Anteprima: nulla è stato scritto. Con --write scrive \`${m.file}\`.`);
@@ -1233,7 +1233,7 @@ function trovaToMarkdown(r) {
   }
   if (!r.risultati.length) L.push('Nessun doc per titolo, id o prima riga.');
   r.risultati.forEach((v, i) => {
-    const info = [v.owner ? `owner ${v.owner}` : 'owner ?', v.type, v.stato === 'storico' ? 'storico' : null, v.last_updated ? `agg. ${v.last_updated}` : null].filter(Boolean).join(' · ');
+    const info = [v.type === 'strumento' ? null : v.owner ? `owner ${v.owner}` : 'owner ?', v.type, v.stato === 'storico' ? 'storico' : null, v.last_updated ? `agg. ${v.last_updated}` : null].filter(Boolean).join(' · ');
     L.push(`${i + 1}. **${pulito(v.titolo)}** — ${pulito(info)}${v.id ? ` · \`${pulito(v.id)}\`` : ''}`);
     L.push(`   ${pulito(v.percorso)}`);
     if (v.riassunto) L.push(`   ${pulito(v.riassunto)}`);
@@ -1246,7 +1246,7 @@ function trovaToMarkdown(r) {
     r.testo.risultati.forEach((v, i) => {
       const parz = v.parole_nel_testo != null && v.parole_nel_testo < r.parole.length ? `${v.parole_nel_testo} parole su ${r.parole.length}` : null;
       const dove = [`riga ${v.riga}`, v.sezione ? `sezione «${pulito(v.sezione)}»` : null, `${v.occorrenze} volt${v.occorrenze === 1 ? 'a' : 'e'}`, parz].filter(Boolean).join(', ');
-      T.push(`${i + 1}. **${pulito(v.titolo)}** — ${v.owner ? `owner ${pulito(v.owner)}` : 'owner ?'}${v.stato === 'storico' ? ' · storico' : ''} · ${dove}`);
+      T.push(`${i + 1}. **${pulito(v.titolo)}** — ${v.type === 'strumento' ? 'strumento' : v.owner ? `owner ${pulito(v.owner)}` : 'owner ?'}${v.stato === 'storico' ? ' · storico' : ''} · ${dove}`);
       T.push(`   ${pulito(v.percorso)}:${v.riga}`);
     });
   }

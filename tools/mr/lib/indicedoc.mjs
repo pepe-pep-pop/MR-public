@@ -128,6 +128,82 @@ export function titoloERiassunto(text, rel, fm = {}) {
   return { titolo, riassunto };
 }
 
+// ---------------------------------------------------------------------------------------------
+// strumenti di codice (0.6-z47): solo il commento di testa
+
+const ESTENSIONI_NON_STRUMENTO = /\.(md|tsv|json|csv)$/i;
+const RIGHE_LETTE = 60;
+const RIGHE_COMMENTO = 40;
+const INTESTAZIONE_MAX = 100;
+
+/**
+ * commento di testa di un file di codice, leggendo solo le prime 60 righe. Salta lo shebang, le righe
+ * vuote e gli import/require/use strict iniziali; poi il primo blocco contiguo di `//`, di un blocco tra barra-asterisco e asterisco-barra,
+ * di `#` (non `#!`) o una docstring Python; al massimo 40 righe.
+ * @returns {{righe: string[], grezzo: string[], inizio: number}} righe ripulite, righe originali e riga (da 1) d'inizio
+ */
+export function intestazioneCodice(text) {
+  const tutte = String(text ?? '').replace(/\r\n?/g, '\n').split('\n').slice(0, RIGHE_LETTE);
+  let i = 0;
+  while (i < tutte.length) {
+    const l = tutte[i].trim();
+    if (!l || (i === 0 && l.startsWith('#!')) || /^['"]use strict['"];?$/.test(l)) { i++; continue; }
+    if (/^(import|from|require)\b/.test(l) || /^(const|let|var)\b.*\brequire\(/.test(l)) {
+      // import su più righe: `import {` … `} from 'x'`
+      if (/[{(]\s*$/.test(l)) { while (i < tutte.length && !/[})]/.test(tutte[i])) i++; }
+      i++;
+      continue;
+    }
+    break;
+  }
+  const vuoto = { righe: [], grezzo: [], inizio: 0 };
+  if (i >= tutte.length) return vuoto;
+  const primo = tutte[i].trim();
+  const grezzo = [];
+  let pulite;
+  if (primo.startsWith('//')) {
+    for (let j = i; j < tutte.length && tutte[j].trim().startsWith('//'); j++) grezzo.push(tutte[j]);
+    pulite = grezzo.map((r) => r.trim().replace(/^\/\/+\s?/, ''));
+  } else if (primo.startsWith('#') && !primo.startsWith('#!')) {
+    for (let j = i; j < tutte.length && /^#(?!!)/.test(tutte[j].trim()); j++) grezzo.push(tutte[j]);
+    pulite = grezzo.map((r) => r.trim().replace(/^#+\s?/, ''));
+  } else if (primo.startsWith('/*')) {
+    for (let j = i; j < tutte.length; j++) {
+      grezzo.push(tutte[j]);
+      if (tutte[j].indexOf('*/', j === i ? tutte[j].indexOf('/*') + 2 : 0) >= 0) break;
+    }
+    pulite = grezzo.map((r) => r.trim().replace(/^\/\*+\s?/, '').replace(/\s*\*+\/\s*$/, '').replace(/^\*+\s?/, ''));
+  } else if (/^[rRuUbB]?("""|''')/.test(primo)) {
+    const q = primo.includes('"""') ? '"""' : "'''";
+    for (let j = i; j < tutte.length; j++) {
+      grezzo.push(tutte[j]);
+      if (tutte[j].indexOf(q, j === i ? tutte[j].indexOf(q) + 3 : 0) >= 0) break;
+    }
+    pulite = grezzo.map((r) => r.trim().split(q).join('').replace(/^[rRuUbB]$/, ''));
+  } else {
+    return vuoto;
+  }
+  return { righe: pulite.slice(0, RIGHE_COMMENTO), grezzo: grezzo.slice(0, RIGHE_COMMENTO), inizio: i + 1 };
+}
+
+/** voce dell'indice per un file di codice: titolo e riassunto dal solo commento di testa */
+function voceStrumento(rel, text, { view, workspace, repo }) {
+  const { righe } = intestazioneCodice(text);
+  const prima = righe.find((r) => r.trim());
+  const senza = !prima;
+  const nome = rel.replace(/\.[^./]+$/, '');
+  let titolo = senza ? nome : pulito(prima, INTESTAZIONE_MAX);
+  const intero = righe.join(' ');
+  const sensibile = !senza && datiSensibili(intero);
+  if (!titolo || datiSensibili(titolo)) titolo = nome;
+  const riassunto = senza || sensibile ? '' : pulito(intero, RIASSUNTO_MAX);
+  return {
+    senza,
+    sensibile,
+    voce: { id: '', titolo, type: 'strumento', owner: '', status: '', last_updated: '', percorso: join(view.root, rel), riassunto, stato: 'vivo', workspace, repo },
+  };
+}
+
 /**
  * voci dell'indice per i doc di un repo sotto una cartella
  * @param {RepoView} view - working tree
@@ -205,6 +281,23 @@ export function vociRepo(view, prefix, { workspace, regole = [] }) {
         id: '', titolo: basename(rel), type: 'registro', owner: '', status: '', last_updated: '',
         percorso: join(view.root, rel), riassunto: datiSensibili(colonne) ? '' : `colonne: ${colonne}`, stato: 'vivo', workspace, repo,
       });
+    }
+  }
+  // 0.6-z47: strumenti di codice, solo se una regola `strumento:<glob>` li nomina; si legge il solo commento di
+  // testa (prime 60 righe), mai il resto del codice. Senza commento entrano lo stesso, col titolo dal path.
+  const strumenti = (regole || []).filter((r) => r.kind === 'strumento');
+  if (strumenti.length) {
+    const clean = prefix.replace(/\/+$/, '');
+    for (const rel of view.listFiles()) {
+      if (ESTENSIONI_NON_STRUMENTO.test(rel) || hasExcludedSegment(rel) || !strumenti.some((r) => r.re.test(rel))) continue;
+      if (clean && clean !== '.' && !rel.startsWith(clean + '/')) continue;
+      if (isSecretPath(rel) || cartellaPersonale(rel, regole)) continue;
+      let text;
+      try { text = view.readFile(rel); } catch { conta('strumenti non leggibili'); continue; }
+      const s = voceStrumento(rel, text, { view, workspace, repo });
+      if (s.senza) conta('strumenti senza intestazione');
+      if (s.sensibile) conta('strumenti con riassunto svuotato (dati sensibili)');
+      voci.push(s.voce);
     }
   }
   return { voci, esclusi };
@@ -398,6 +491,11 @@ export function cercaNelTesto(voci, { frasi = [], parole: ps = [] }, { max = 10,
   for (const v of voci) {
     let testo;
     try { testo = leggi(v.percorso); } catch { continue; }
+    // 0.6-z47: di uno strumento di codice si cerca solo nel commento di testa (le righe restano al loro posto)
+    if (v.type === 'strumento') {
+      const h = intestazioneCodice(testo);
+      testo = h.grezzo.length ? '\n'.repeat(h.inizio - 1) + h.grezzo.join('\n') : '';
+    }
     const n = norm(testo);
     // 0.6-z32 (F): senza frasi, conta quante parole ci sono nel doc; bastano tutte o almeno 2 (con 1
     // parola sola, quella). Più parole trovate = più in alto.

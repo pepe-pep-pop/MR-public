@@ -271,6 +271,15 @@ lavora, non solo per chi mantiene i doc.
     dell'allow-list centrale li nomina, perché un `.tsv` qualunque può essere un export. Titolo = nome del file,
     type `registro`, riassunto = colonne dell'intestazione. `trova` li cerca anche nel testo e dà la riga,
     mai il testo. Le cartelle di dati personali restano fuori anche con la regola.
+  - **Strumenti di codice** (0.6-z47): entrano solo se una regola `strumento:<glob>` (del `mr.claims.ignore` o
+    dell'allow-list centrale) li nomina; senza la regola non cambia niente. Fuori comunque `.md`, `.tsv`, `.json`,
+    `.csv`, path con segreti, cartelle personali e cartelle escluse. Si leggono solo le prime 60 righe: dopo shebang,
+    righe vuote e import/require/`use strict` iniziali, il primo blocco di commento (`//`, blocco, `#` o docstring
+    Python, al massimo 40 righe). Titolo = prima riga del commento (100 caratteri), riassunto = il commento
+    (vuoto se contiene dati sensibili), type `strumento`, nessun owner. Senza commento entrano lo stesso col solo
+    titolo dal path («strumenti senza intestazione» tra gli esclusi). `trova` li cerca nel testo solo
+    nell'intestazione, mai nel resto del codice; `--type strumento` li isola. Prova con un'altra allow-list:
+    `mr indice --write --ignore-dir <d>` con `<d>/<workspace>.ignore` e `MR_INDICE_DIR` altrove.
   - **Testo:** titolo e riassunto si scartano se contengono un'email, un telefono, un codice fiscale,
     un IBAN o una forma di segreto. Caratteri di controllo tolti sia nel TSV sia nella stampa.
   - **Scrittura:** solo con `--write`, in `~/.mr/indice/INDICE_DOC.tsv` (`MR_INDICE_DIR` per un'altra
@@ -527,7 +536,7 @@ Dalla 0.6-z37 anche un doc o una sezione che si dichiara superato nel testo (`> 
 `mr.claims.ignore` nella root del repo dei doc, oppure `--ignore-file`. Righe: testo esatto,
 glob con `*`, `tipo:pattern` (es. `env:VITE_*`), `doc:<glob>`, `storico:<glob>`, `codice:<glob>`,
 `personali:<glob>` (cartelle con dati personali, fuori dall'indice dei doc, 0.6-z17), `registro:<glob>` (registri `.tsv`
-da mettere nell'indice dei doc, 0.6-z29), `indice:<glob>` e `indice-repo:<percorso>` (solo indice dei doc, 0.6-z39). Nel doc,
+da mettere nell'indice dei doc, 0.6-z29), `indice:<glob>` e `indice-repo:<percorso>` (solo indice dei doc, 0.6-z39), `strumento:<glob>` (commento di testa dei file di codice, 0.6-z47). Nel doc,
 `<!-- mr:ignore-claim -->` esclude la riga.
 
 ## Prestazioni (N5)
