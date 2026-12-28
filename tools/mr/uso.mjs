@@ -93,8 +93,18 @@ export function esitoTrova(testo) {
   const t = String(testo || '');
   const m = t.match(/^# Trova «[^\n]*— (\d+) di \d+/m);
   const percorsi = [...t.matchAll(/^ {3}(\/[^\n]*\.md)$/gm)].map((x) => x[1]);
-  return { risultati: m ? Number(m[1]) : /Nessun doc/.test(t) ? 0 : null, percorsi };
+  // 0.6-z48: output corto («1. titolo — percorso (type, stato) · chi: x») e per id («percorso:riga — titolo · chi: x»),
+  // con percorsi relativi a GL o al repo
+  const corti = [
+    ...[...t.matchAll(/^\d+\. .* — (.+?)(?::\d+)? \([^()\n]*, (?:vivo|storico)\) · chi: /gm)].map((x) => x[1]),
+    ...[...t.matchAll(/^(?!\d+\. )(.+?):\d+ — .* · chi: \S+$/gm)].map((x) => x[1]),
+  ];
+  percorsi.push(...corti);
+  return { risultati: m ? Number(m[1]) : corti.length ? corti.length : /[Nn]essun doc/.test(t) ? 0 : null, percorsi };
 }
+
+/** il doc letto è uno di quelli restituiti? (i percorsi dell'output corto sono relativi) */
+const restituito = (percorsi, letto) => percorsi.some((p) => letto === p || (!p.startsWith('/') && letto.endsWith(`/${p}`)));
 
 /**
  * conteggi per settimana e gruppo, e per giorno e progetto
@@ -126,7 +136,7 @@ export function misura(dir, { settimane = 4, ora = new Date() } = {}) {
         const bash = l.includes('"Bash"') && /mr|giro/.test(l);
         const skill = l.includes('"Skill"') && l.includes('chi-sa-cosa');
         const read = l.includes('"Read"');
-        const res = l.includes('tool_result') && l.includes('Trova «');
+        const res = l.includes('tool_result') && (l.includes('Trova «') || l.includes('· chi: ') || l.includes('essun doc'));
         if (!bash && !skill && !read && !res) continue;
         let o;
         try { o = JSON.parse(l); } catch { continue; }
@@ -161,7 +171,7 @@ export function misura(dir, { settimane = 4, ora = new Date() } = {}) {
       // esito delle ricerche: vuote, e doc restituito aperto dopo (stessa trascrizione, entro 30 minuti)
       for (const r of ricerche) {
         const e = esitoTrova(risultati.get(r.id));
-        const c = { trova_vuote: e.risultati === 0 ? 1 : 0, trova_doc_aperto: letture.some((x) => x.ts >= r.ts && x.ts - r.ts <= APERTO_ENTRO && e.percorsi.includes(x.path)) ? 1 : 0 };
+        const c = { trova_vuote: e.risultati === 0 ? 1 : 0, trova_doc_aperto: letture.some((x) => x.ts >= r.ts && x.ts - r.ts <= APERTO_ENTRO && restituito(e.percorsi, x.path)) ? 1 : 0 };
         somma(perSettimana, r.chiavi[0], c);
         somma(perGiorno, r.chiavi[1], c);
       }
@@ -182,7 +192,11 @@ export function conta(dir, opts = {}) {
 /** `--log` (0.6-z41): totali dai conteggi locali di `~/.mr/uso/` (`MR_USO_DIR`). Sola lettura, nessun transcript. */
 function mainLog(mesi) {
   if (!Number.isInteger(mesi) || mesi < 1) { console.error('--mesi vuole un intero positivo'); return 2; }
-  const righe = leggiUso(mesi);
+  const tutte = leggiUso(mesi);
+  // 0.6-z48: «trova-vuota» non è un'invocazione in più, è l'esito di una ricerca
+  // 0.6-z50: anche «trova-posta» è un dettaglio di `trova`, non un'invocazione in più
+  const righe = tutte.filter((r) => r.comando !== 'trova-vuota' && r.comando !== 'trova-posta');
+  const conta = (c) => tutte.filter((r) => r.comando === c).reduce((a, r) => a + r.n, 0);
   const somma = (chiave) => {
     const m = new Map();
     for (const r of righe) m.set(r[chiave], (m.get(r[chiave]) || 0) + r.n);
@@ -192,6 +206,10 @@ function mainLog(mesi) {
   if (!righe.length) { L.push('Nessun conteggio.'); console.log(L.join('\n')); return 0; }
   const tot = righe.reduce((a, r) => a + r.n, 0);
   L.push(`Totale invocazioni: ${tot}`, '');
+  const [cercate, vuote] = [conta('trova'), conta('trova-vuota')];
+  if (cercate) L.push(`Ricerche \`trova\` vuote: ${vuote} su ${cercate} (${Math.round((vuote / cercate) * 100)}%; contate dalla 0.6-z48)`, '');
+  const posta = conta('trova-posta');
+  if (posta) L.push(`Ricerche nella posta (\`trova --posta\`): ${posta} (contate dalla 0.6-z50)`, '');
   for (const [titolo, chiave] of [['Per comando', 'comando'], ['Per casella', 'casella'], ['Per giorno (UTC)', 'giorno']]) {
     L.push(`## ${titolo}`, '', `| ${chiave} | n |`, '|---|---|');
     const rr = somma(chiave);

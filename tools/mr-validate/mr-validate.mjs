@@ -381,20 +381,9 @@ function validate(mdFiles, baseDir, profile = 'full', erroriExtra = []) {
     return 0;
   }
 
-  // Inverso calcolato di depends_on: id target → [id sorgenti]
-  const computedRequiredBy = new Map();
-  for (const [id, { data }] of registry) {
-    for (const dep of data.depends_on || []) {
-      if (!dep || !dep.id) continue;
-      if (!computedRequiredBy.has(dep.id)) computedRequiredBy.set(dep.id, []);
-      computedRequiredBy.get(dep.id).push(id);
-    }
-  }
-  // Nel profilo light vale l'inverso calcolato; nel full quello dichiarato
-  const requiredByCount = (id, data) =>
-    profile === 'light'
-      ? (computedRequiredBy.get(id) || []).length
-      : (data.required_by || []).length;
+  // 0.6-z48: nel profilo light required_by non si scrive e l'inverso si vede solo sui file validati (un doc
+  // da solo darebbe sempre un falso avviso): il vincolo «almeno un required_by» vale solo nel full
+  const senzaRequiredBy = (data) => profile !== 'light' && !data.required_by?.length;
 
   // 3. Validazione cross-document
   // 0.6-z46: gli id citati e assenti dal set validato si cercano nel resto del repo
@@ -470,11 +459,11 @@ function validate(mdFiles, baseDir, profile = 'full', erroriExtra = []) {
     if (data.type === 'roadmap' && !data.depends_on?.length && !nessunaDip) {
       report.warn(file, `Vincolo tipo: un "roadmap" dovrebbe avere almeno un depends_on verso spec o ppd`);
     }
-    if (data.type === 'spec' && requiredByCount(id, data) === 0) {
+    if (data.type === 'spec' && senzaRequiredBy(data)) {
       report.warn(file, `Vincolo tipo: una "spec" dovrebbe avere almeno un required_by`);
     }
     // v0.4: vincoli per i nuovi tipi brain-extended
-    if (data.type === 'capsule' && requiredByCount(id, data) === 0) {
+    if (data.type === 'capsule' && senzaRequiredBy(data)) {
       report.warn(file, `Vincolo tipo: una "capsule" dovrebbe avere almeno un required_by (la capsule serve a una portfolio_view)`);
     }
     if (data.type === 'portfolio_view' && !data.depends_on?.length && !nessunaDip) {

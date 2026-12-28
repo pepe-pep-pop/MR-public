@@ -21,23 +21,40 @@ export function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** regex JS di definizione per un nome */
-export function definitionRegexes(name) {
+// 0.6-z52: due versioni delle regex. Sulle righe solo ASCII le classi \w e [\p{L}\p{N}_] coincidono, e
+// quella ASCII è molto più veloce (il flag u con le classi Unicode costava ~5,6 volte, misura di arch);
+// la versione Unicode serve solo sulle righe con caratteri non ASCII (èTesterScelto, perché).
+const NON_ASCII = /[^\x00-\x7f]/;
+const classi = (u) => (u ? { w: '\\p{L}\\p{N}_', f: 'u' } : { w: '\\w', f: '' });
+// nella versione ASCII i nomi dei parametri di una freccia accettano anche i caratteri non ASCII
+// (`x = perché => …`): così ogni regex ASCII trova almeno quello che trova la Unicode, e la Unicode
+// serve solo a confermare una riga con caratteri non ASCII che la ASCII ha già preso
+const parametri = (u) => (u ? '\\p{L}\\p{N}_$' : '\\w$\\u0080-\\uffff');
+
+/** regex JS di definizione per un nome; unicode: versione per le righe con caratteri non ASCII */
+export function definitionRegexes(name, unicode = false) {
   const n = escapeRe(name);
+  const { w, f } = classi(unicode);
   return [
-    new RegExp(`function\\s*\\*?\\s*${n}\\s*[(<]`),
-    new RegExp(`(?:^|[^\\w$])(?:const|let|var)\\s+${n}\\s*[=:]`),
-    new RegExp(`(?:^|[^\\w$])def\\s+${n}\\s*\\(`),
-    new RegExp(`(?:^|[^\\w$])class\\s+${n}(?![\\w$])`),
-    new RegExp(`(?:^|[^\\w$])func\\s+${n}\\s*[(<]`),
-    new RegExp(`(?:^|[^\\w$])fn\\s+${n}\\s*[(<]`),
-    new RegExp(`(?:^|[^\\w$.])${n}\\s*[:=]\\s*(?:async\\s*)?(?:\\(|function|[\\w$]+\\s*=>)`),
-    new RegExp(`^\\s*(?:(?:public|private|protected|static|async|override)\\s+)*${n}\\s*\\([^)]*\\)\\s*(?::[^{]*)?\\{`),
+    new RegExp(`function\\s*\\*?\\s*${n}\\s*[(<]`, f),
+    new RegExp(`(?:^|[^${w}$])(?:const|let|var)\\s+${n}\\s*[=:]`, f),
+    new RegExp(`(?:^|[^${w}$])def\\s+${n}\\s*\\(`, f),
+    new RegExp(`(?:^|[^${w}$])class\\s+${n}(?![${w}$])`, f),
+    new RegExp(`(?:^|[^${w}$])func\\s+${n}\\s*[(<]`, f),
+    new RegExp(`(?:^|[^${w}$])fn\\s+${n}\\s*[(<]`, f),
+    new RegExp(`(?:^|[^${w}$.])${n}\\s*[:=]\\s*(?:async\\s*)?(?:\\(|function|[${parametri(unicode)}]+\\s*=>)`, f),
+    new RegExp(`^\\s*(?:(?:public|private|protected|static|async|override)\\s+)*${n}\\s*\\([^)]*\\)\\s*(?::[^{]*)?\\{`, f),
   ];
 }
 
-export function sqlDefinitionRegex(name) {
-  return new RegExp(`create\\s+(?:or\\s+replace\\s+)?function\\s+(?:[\\w"]+\\.)?"?${escapeRe(name)}(?![\\w$])`, 'i');
+export function sqlDefinitionRegex(name, unicode = false) {
+  const { w, f } = classi(unicode);
+  return new RegExp(`create\\s+(?:or\\s+replace\\s+)?function\\s+(?:[${w}"]+\\.)?"?${escapeRe(name)}(?![${w}$])`, `i${f}`);
+}
+
+/** la riga ha caratteri non ASCII? Sceglie quale delle due versioni delle regex usare */
+export function rigaNonAscii(line) {
+  return NON_ASCII.test(line);
 }
 
 function pushHit(map, key, hit, max) {
@@ -120,10 +137,21 @@ export class Lookup {
       const lines = text.split('\n');
       for (const { name, line } of cands) {
         const src = lines[line - 1] ?? '';
+        // prima la versione ASCII (veloce, e trova almeno quello che trova la Unicode); la Unicode solo per
+        // confermare una riga con caratteri non ASCII già presa (0.6-z52)
         if (!regexCache.has(name)) regexCache.set(name, { js: definitionRegexes(name), sql: sqlDefinitionRegex(name) });
-        const re = regexCache.get(name);
-        if (re.js.some((r) => r.test(src))) pushHit(this.defs, name, { path, line }, MAX_HITS);
-        else if (re.sql.test(src)) pushHit(this.sqlDefs, name, { path, line }, MAX_HITS);
+        const a = regexCache.get(name);
+        let js = a.js.some((r) => r.test(src));
+        let sql = !js && a.sql.test(src);
+        if ((js || sql) && rigaNonAscii(src)) {
+          const k = `u:${name}`;
+          if (!regexCache.has(k)) regexCache.set(k, { js: definitionRegexes(name, true), sql: sqlDefinitionRegex(name, true) });
+          const u = regexCache.get(k);
+          js = u.js.some((r) => r.test(src));
+          sql = !js && u.sql.test(src);
+        }
+        if (js) pushHit(this.defs, name, { path, line }, MAX_HITS);
+        else if (sql) pushHit(this.sqlDefs, name, { path, line }, MAX_HITS);
       }
     }
     want.forEach((n) => this.knownDefs.add(n));

@@ -352,6 +352,19 @@ test('frontmatter `---js` (0.6-z13, R1): mai eseguito, è un frontmatter non leg
   assert(r.code === 1 && /js\.md: frontmatter in JavaScript \(`---js`\): non eseguito/.test(r.out) && /\|  3 saltati/.test(r.out), r.out.slice(0, 1500));
 });
 
+test('spec e capsule senza required_by (0.6-z48): nessun avviso nel profilo light, avviso nel full', () => {
+  const d = tmpDocs({
+    's.md': 'id: t/s\ntitle: S\ntype: spec\nowner: t\nstatus: active',
+    'c.md': 'id: t/c\ntitle: C\ntype: capsule\nowner: t\nstatus: active',
+  });
+  const light = run('--profile', 'light', join(d, 's.md'));
+  const tutti = run('--profile', 'light', d);
+  const full = run(d);
+  rmSync(d, { recursive: true, force: true });
+  assert(!/almeno un required_by/.test(light.out + tutti.out), light.out + tutti.out);
+  assert(/un "spec" dovrebbe|una "spec" dovrebbe/.test(full.out) && /una "capsule" dovrebbe avere almeno un required_by/.test(full.out), full.out.slice(0, 1500));
+});
+
 const passed = results.filter(Boolean).length;
 console.log(`\nRisultato: ${passed}/${results.length} PASS`);
 process.exit(passed === results.length ? 0 : 1);

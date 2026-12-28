@@ -24,6 +24,7 @@ scrivono **solo con `--write` e solo nei doc indicati**, mai nel codice. Un'unic
 node tools/mr/mr.mjs claims <doc|dir> [...] [flag]   # affermazioni del doc verificate sul codice (R5)
 node tools/mr/mr.mjs scan   <doc|dir> [...] [flag]   # claims + deriva dei code_refs e delle ancore (R1-R4)
 node tools/mr/mr.mjs impact <commit|a..b|--staged|path> [--docs <dir>] [--fail]   # doc da ricontrollare (R6)
+node tools/mr/mr.mjs impact <commit|a..b|--staged> --riga [--json]   # al massimo una riga per l'hook, filtro stretto (0.6-z49); exit sempre 0
 node tools/mr/mr.mjs verify <doc>[#sezione] [--write]   # codice e diff dei link; --write aggiorna verified (R7)
 node tools/mr/mr.mjs suggest-links <doc|dir> [--write]  # ancore proposte, alla funzione (R8)
 node tools/mr/mr.mjs remap <doc|dir> [--commit-map <f>] [--write] [--accept-fallback]   # dopo filter-repo (A16)
@@ -31,7 +32,8 @@ node tools/mr/mr.mjs coverage [<repo>] [--docs <dir>]   # punti d'ingresso che n
 node tools/mr/mr.mjs env [<repo>] [--docs <dir>] [--rev <c>] [--fail]   # variabili lette dal codice ↔ elenchi (0.6-z9)
 node tools/mr/mr.mjs stato [<repo>] [--rev <c>] [--indice <f>]        # onboarding: livello, cosa manca, prossimo passo (0.6-z11)
 node tools/mr/mr.mjs indice [--write] [--indice <f>] [--ignore-dir <d>]  # indice dei doc dei workspace (0.6-z17)
-node tools/mr/mr.mjs trova <parole> [--owner o] [--type t] [--repo r] [--max n] [--testo] [--senza-rinnovo] [--json]  # ricerca nell'indice, in prova (0.6-z17); indice più vecchio di un giorno rigenerato (0.6-z24)
+node tools/mr/mr.mjs trova <parole|id> [--owner o] [--type t] [--repo r] [--max n] [--testo] [--tutti] [--parole] [--senza-rinnovo] [--json]  # ricerca nell'indice, in prova (0.6-z17), corta dalla 0.6-z48; indice più vecchio di un giorno rigenerato (0.6-z24)
+MR_CASELLA=<casella> node tools/mr/mr.mjs trova <parole|id> --posta [--tutti] [--senza-rinnovo] [--json]  # posta degli agenti, solo su richiesta (0.6-z50)
 node tools/mr/uso.mjs [--settimane n] [--tsv]                          # uso di MR a settimana dai transcript (0.6-z17)
 node tools/mr/uso.mjs --log [--mesi n]                              # totali dal log locale ~/.mr/uso/ per comando, casella e giorno (0.6-z41)
 ```
@@ -47,8 +49,27 @@ Flag comuni: `--rev <commit>` (doc e codice letti a quel commit, senza checkout)
 task in corso viene prima, subito solo per dati personali o segreti in chiaro, o per un doc che la
 propria modifica ha reso falso. Nelle segnalazioni `Severita` è diventato **`Peso`** (alto, medio,
 basso: quanto lavoro chiede il doc) con accanto **`Quando:`** dopo la task in corso.
-Exit code (R11, 0.6-z10): `0` anche con segnali · `1` solo con `--fail` (claims, scan, impact, env) ·
-`2` errore del tool. `verify` e `remap` danno ancora `1` se restano link non verificabili o non risolti.
+Exit code (R11, 0.6-z10; 0.6-z55): `0` anche con segnali, senza risultati o troncato · `1` solo con `--fail`
+(claims, scan, impact, env, stato) · `2` argomenti non validi, path o commit non trovato, ricerca rifiutata ·
+`3` guasto interno di MR (con `--json` anche un JSON con `errore`). `verify` e `remap` danno ancora `1` se
+restano link non verificabili o non risolti.
+
+**Contratto della riga di comando (0.6-z55),** per chi chiama MR da programma (un harness di agenti), su tutti i comandi:
+- ogni uscita `--json` ha in testa `formato` (oggi `1`): un cambio incompatibile alza il numero e si annuncia
+  nelle note di rilascio;
+- `--max-righe <n>`: nessun elenco del JSON oltre `n` voci, a qualunque profondità; nessuna uscita testo oltre
+  `n` righe (l'ultima dice quante ne mancano). Se taglia, il JSON ha `troncato: true`, `mancanti: <voci tolte>`,
+  `motivo: "max-righe"`; se non taglia, l'uscita è identica a senza;
+- `--timeout <ms>` (da 1 a 600000): il comando gira in un processo figlio, fermato allo scadere. Exit `0` e
+  `troncato: true`, `mancanti: null`, `motivo: "timeout"`; testo: una riga; `impact --riga` senza `--json`:
+  niente. Non si usa con `--write`. Il log d'uso lo conta il figlio, una volta sola. Un figlio fermato da fuori
+  (kill, memoria finita) è un guasto, exit `3`, non un timeout. Se si ferma il padre, il figlio va avanti: il
+  gruppo di processi lo deve fermare chi chiama;
+- per i test: `MR_PROVA_GUASTO=<comando>` (o `impact --riga`) simula un guasto, `MR_PROVA_LENTO=<ms>` rallenta,
+  `MR_PROVA_SEGNALE=<SIGxxx>` fa morire il comando per un segnale.
+
+Le quattro risposte si distinguono: niente da dire (`0`, elenchi vuoti), MR rotto (`3`), MR lento (`0` con
+`motivo: "timeout"`), comando scritto male (`2`).
 
 ## claims — claim check (R5)
 
@@ -127,6 +148,32 @@ I `.md` toccati non contano (i legami doc ↔ doc sono di `mr-scanner`), salvo `
 ancore «file toccato, simbolo no» restano nel report ma non cambiano l'exit code. Pensato per un hook
 che avvisa: per ora resta un comando manuale (decisione del maintainer).
 
+**Una riga sola: `--riga`** (0.6-z49, rimedio 1 del piano del 27/12, senza hook): stampa al massimo
+`MR: questo commit tocca file citati da N doc vivi: <doc1>, <doc2>, <doc3>, altri K. Potrebbero essere da rileggere (mr impact <bersaglio> per i dettagli).`
+(con un doc solo «Potrebbe essere da rileggere»; dalla 0.6-z55 la riga informa e non dà ordini; con `a..b` «queste modifiche toccano»), al più 300 caratteri, path relativi
+alla radice del repo (`[GL] …` per un contenitore). Nessun doc: nessun output. Exit sempre 0, anche con un errore
+(`MR_DEBUG=1` lo scrive su stderr); `--json` dà il dettaglio (legame, riga del doc, nome cambiato). Filtro
+(`lib/riga.mjs`):
+- **file che contano:** non doc, test (`test/`, `*.test.*`, `test-*`…), lock, `.tsv`/`.csv`, numeri di versione,
+  codice escluso, né file cambiati solo negli spazi o nelle righe di commento. Nessuno: niente. **Più di 50: niente**
+  (commit grande: un elenco di doc lì non si legge in una riga, e `mr impact` resta a mano);
+- **doc:** vivi come in `mr vivi` e nel giro, più gli status di fine vita e le cartelle d'archivio; dello stesso
+  repo (letti al commit; con `--staged` dal working tree) o di un contenitore (dal working tree, solo con il nome
+  del repo davanti al path); mai uno cambiato nello stesso commit; niente «altri repo» dell'indice;
+- **legame forte:** un'ancora o un `code_refs` sul file preciso (niente glob né cartelle); il path scritto per
+  intero, relativo alla radice o alla cartella del doc (o a una sua madre), risolto verso la cartella più vicina
+  in cui esiste: `src/index.ts` nel CLAUDE.md di `packages/a` è `packages/a/src/index.ts`, mai quello di
+  `packages/b`; un link markdown che risolve al file. Un nome di file da solo vale solo dalla sua cartella e mai
+  per i nomi comuni (`index.ts`, `utils.ts`, `README.md`, `package.json`…);
+- **specifico:** un'ancora con simbolo conta se le righe cambiate cadono nel simbolo (o il simbolo non c'è
+  più); ogni altro legame conta solo se un nome della **sezione** che cita il file (tra backtick o in un blocco
+  di codice: camelCase, snake_case, MAIUSCOLE, `nome()`, flag `--x`, rotta `/a/b`) compare un numero diverso di
+  volte tra righe tolte e aggiunte del file, commenti esclusi. Sotto il titolo `#` la sezione finisce al primo
+  sottotitolo; un `code_refs` del frontmatter vale per la sua `section` o per il doc intero.
+
+Taratura su 200 commit di quattro repo, fino al 13/12: riga nel 7% dei commit (il solo
+legame forte: 39%), 1 doc per riga, 0,2-0,9 s; dettagli in `report/0.6-z49/README.md`.
+
 **Uso da un altro workspace** (CLAUDE.md di GL: prima di modificare un file di codice che ha doc):
 `node ~/.mr/rilascio/tools/mr/mr.mjs impact <file>`, lanciato da dentro il repo del file (anche da una
 sottocartella). Il comando non è nel PATH. Colonne della tabella:
@@ -201,7 +248,7 @@ riga, non a pretendere che tutto sia documentato.
 ## stato — a che punto è il repo con MR (0.6-z11)
 
 `mr stato [<repo|cartella>]` è l'onboarding da riga di comando (`report/onboarding/proposta.md` §2).
-Sola lettura, sempre exit 0. Dice il livello del repo e una riga di prossimo passo:
+Sola lettura, exit 0; 1 solo con `--fail` e un disaccordo col registro dei repo (0.6-z54). Dice il livello del repo e una riga di prossimo passo:
 - **0 fotografia:** nessun doc vivo con frontmatter;
 - **1 doc principali:** frontmatter su README, CLAUDE.md e AGENTS.md se ci sono, `mr-validate --profile
   light` a 0 errori, il blocco «MR segnala, non blocca» in un CLAUDE.md o AGENTS.md dalla cartella in
@@ -218,6 +265,38 @@ Nel giro usa le stesse regole del giro (allow-list centrale del workspace), cos�
 con la «Salute dei doc». Mostra anche la sintesi di `mr env`. Con `--rev` il validatore non si lancia,
 perché legge solo il working tree. I criteri di tempo della proposta (due settimane a 0 errori, un
 proprietario che risponde) non si misurano.
+
+## Registro dei repo: di chi è il repo (0.6-z54)
+
+Il registro dei repo di arch (`_arch/_protocolli/collaborazione/registro-repo.tsv`; `MR_REGISTRO_TSV`
+per i test) dice per ogni repo proprietario, gestione (noi o collega), chi unisce, cosa pubblica il
+merge e se la riga è confermata. MR lo legge e basta, una volta per invocazione (`lib/registro.mjs`).
+Dal doc si risale alla radice git più vicina (un repo annidato vince sul contenitore), dal remote
+`origin` allo slug (ssh, https, `.git` finale e maiuscole non contano) e dallo slug alla riga.
+
+- **`mr trova`** (corto, per id e `--json`, campo `registro`): dopo «· chi: …» aggiunge
+  «· repo di <proprietario>, unisce <chi unisce>», con «, da confermare» se la riga non è confermata,
+  oppure «· repo non nel registro: solo lettura e proposte». Niente per i repo nostri e confermati.
+- **`mr impact --riga`**: in coda alla riga, solo se la riga esce, «(repo di <proprietario>: proponi,
+  non mergiare)» o «(repo non nel registro: solo lettura e proposte)»; la nota resta intera nel tetto di
+  300 caratteri. `mr impact` la mette nell'intestazione («Registro dei repo: …») e in `registro` del JSON.
+- **`mr stato`**: una riga «registro dei repo» nella tabella, e il confronto del CLAUDE.md e
+  dell'AGENTS.md **alla radice del repo** (non quelli dei contenitori) con la riga del registro, solo sui
+  campi strutturati:
+  - *chi unisce*: la frase fissa del merge dello standard di arch («… mergia solo arch con ok di …») vale
+    «arch»; una riga `Chi unisce: <x>` vale `<x>`. Si confronta il primo nome (prima di `,` `;` `(`);
+    un valore del registro misto («Studio: arch; il resto …») o «da chiedere» non si confronta;
+  - *cosa pubblica il merge*: una riga `Cosa pubblica il merge: <x>` (o la prima riga sotto, se è
+    vuota) vale «no» se comincia con no, niente, nulla o nessun, altrimenti «sì». Nel registro
+    «da verificare» vale come sì;
+  - ogni disaccordo esce con repo, campo, valore del registro, valore del file e `file:riga`;
+  - niente confronto a significato. Un repo nostro senza la frase fissa o senza CLAUDE.md/AGENTS.md ha
+    solo una nota; il repo di un collega senza il nostro CLAUDE.md non ha niente (il nostro standard non
+    va nei loro repo).
+
+Registro assente, illeggibile o senza righe valide, doc fuori da git o repo senza `origin`: nessuna
+riga in più, nessun errore. Le righe con campi obbligatori vuoti (repo, proprietario, gestione, stato)
+si scartano. Il registro informa e non dà permessi: gli ok restano quelli di sempre.
 
 ## env — variabili lette dal codice contro gli elenchi (0.6-z9)
 
@@ -247,7 +326,10 @@ lavora, non solo per chi mantiene i doc.
   `stato` (`vivo` o `storico`), `workspace`, `repo`. Storico = storico per path come nel giro, regola
   `storico:`, status di fine vita o cartella d'archivio. Dalla z27 uno status `active` o `draft` nel frontmatter
   prevale sulle regole di percorso (`hof-*`, `proposte/`, cartelle datate…): il doc è vivo. Restano storici i
-  generati (`_out/`) e le regole `storico:`. Dalla z37 la stessa regola vale in `mr vivi` e nel giro (D), e un doc
+  generati (`_out/`) e le regole `storico:`. Dalla z50 i doc sotto `_out/` entrano nell'indice (prima erano fuori):
+  storici, titolo dal nome del file, senza riassunto; `trova` li mostra come `path:riga`, senza titolo, sezione né
+  testo. Restano fuori `_out/**/cartella-riservata/`, le cartelle `commenti/` sotto `_out/` e le cartelle `_output*/`.
+  Dalla z37 la stessa regola vale in `mr vivi` e nel giro (D), e un doc
   datato con «Stato: da inviare», «aperta» o «in corso» tra le prime righe del corpo è vivo anche senza frontmatter (C).
   Dalla z38 (hof): dell'hof di ogni agente conta solo l'ultimo (nella stessa cartella `hof-<nome>-<N>.md` o
   `hof_<nome>_<N>.md`, N massimo, anche con lettera davanti o dietro come `6B` e `X18`; `hof-zeta-mc-1` è l'agente
@@ -287,6 +369,54 @@ lavora, non solo per chi mantiene i doc.
     `_arch/tool/mr-ignore` accanto all'indice di arch. Circa 2 secondi per 2300 doc.
   - Il **giro** completo (senza `--only`/`--exclude`) con `--write` o `--out` riscrive l'indice;
     `--senza-indice` no.
+- **Output corto** (0.6-z48): di default `trova` stampa al massimo 3 doc in 5 righe, senza intestazione:
+  `1. <titolo> — <percorso> (<type>, <vivo|storico>) · chi: <casella>`, poi `altri N: mr trova … --tutti`.
+  Il percorso è relativo a `~/Documents/GL`, fuori da GL al repo. Prima i doc per titolo, poi quelli dal
+  testo (`path:riga`); il testo va prima negli stessi casi del formato lungo (frase, o nessun doc con
+  tutte le parole). Se nessuno dei tre ha tutte le parole, una riga lo dice. **`--tutti`** dà il formato
+  lungo descritto sotto. `--json` è invariato, con `casella` in ogni risultato.
+  - **Casella:** quella del prefisso di cartella più lungo in `_arch/tool/posta/agenti.tsv` che contiene il
+    doc (la prima, se sono più di una); altrimenti l'`owner` del frontmatter; altrimenti `?`. Il file si
+    legge in sola lettura, una volta per ricerca (`MR_AGENTI_TSV` per i test).
+- **Ricerca per id** (0.6-z48): se la query contiene `#123` o `repo#123`, uno sha (7-40 esadecimali con
+  cifre e lettere), un id ClickUp (`86c` + 6, 11 caratteri che iniziano con una cifra, `CU-…`) o `wf-123`,
+  `trova` cerca quella stringa nel testo dei doc (degli strumenti solo l'intestazione) e stampa al massimo
+  5 righe `path:riga — <titolo> · chi: <casella>` (con `--tutti` tutte), mai il testo della riga. Date,
+  versioni (`z47`, `v0.6`), `utf8`, `sha256`, anni e nomi come `hof-mr-1` non sono id. Dalla 0.6-z51
+  `repo#123` trova anche `#123`, `PR 123` o `repo #123` in un doc o messaggio che nomina il repo (parola
+  intera); `#123` da solo resta com'era. **Attenzione:** così può uscire un risultato di troppo. Per esempio
+  «code-code #209 mergiata. Ora tocca a app-web.» risponde anche a `app-web#209`, e con nomi corti e frequenti
+  (`MR`) capita più spesso. L'accoppiata repo e numero va controllata nel testo del doc (nota di special, 27/12). `--parole` cerca
+  tutto come parole. La posta non è nell'indice dei doc: si cerca con `--posta` (sotto), e il messaggio di «nessun doc» lo ricorda. Con
+  `--json` i risultati stanno in `testo.risultati` (`per_id` elenca gli id).
+- **Posta** (0.6-z50, `trova --posta`): la posta degli agenti (`~/Documents/GL/_posta`, `MR_POSTA_DIR` per i test),
+  solo su richiesta, mai mescolata ai doc. Regole decise da il maintainer con la revisione privacy di special:
+  - **Casella obbligatoria:** `MR_CASELLA` deve essere una casella di `_arch/tool/posta/sessioni.tsv` (prima
+    colonna, `MR_SESSIONI_TSV` per i test); altrimenti errore ed exit 2. Il ripiego sul nome del repo del log d'uso
+    qui non vale.
+  - **Ambito:** tutte le caselle. Propri i messaggi in cui la casella chiamante è destinataria (cartella) o
+    mittente (nome del file), altrui gli altri; prima i propri, poi dal più recente.
+  - **Indice a parte:** `INDICE_POSTA.tsv` accanto a `INDICE_DOC.tsv` (permessi 600), una riga per messaggio con
+    solo casella, mittente, data, ora, hash4, numero d'ordine (per i messaggi vecchi senza hash) e cartella
+    (`nuovi`/`letti`). Mai il nome del file, che contiene l'oggetto. Il testo si legge al momento della ricerca,
+    ricostruendo il file dalla cartella. Rigenerato come l'indice dei doc: se manca, ha più di un giorno o una
+    cartella `nuovi`/`letti` è cambiata dopo, senza il limite dei 10 minuti dei doc (si rifà in meno di 0,1 s); `--senza-rinnovo` lo evita.
+  - **Fuori:** `allegati/`, `hof-archivio/`, i file fuori da `nuovi/` e `letti/`, ciò che non è `.md`, `_diario`
+    (e ogni cartella che inizia con `_`), la casella di il maintainer come destinataria (i messaggi che manda restano) e
+    i nomi con «iud».
+  - **Query:** tutte le parole nello stesso messaggio (minuscole, senza accenti); gli id come in z48, alla lettera.
+    Una query con email, telefono, codice fiscale, IBAN o forma di segreto si rifiuta con exit 2, anche scritta a
+    gruppi (controllo anche senza spazi, punti e trattini). Nessun limite sui nomi di persona (il maintainer).
+  - **Uscita:** al massimo 5 (`--tutti` 20) e «posta: 5 di N (propri: k)». Propri:
+    `<casella> ← <mittente>, AAAA-MM-GG HH:MM, <hash>, riga N`; altrui:
+    `<casella> ← <mittente>, AAAA-MM-GG HH:MM, <hash> — non aprirlo: chiedi alla casella <casella>`. Mai path, nome
+    del file, oggetto, titolo, sezione o testo. `--json`: gli stessi campi (`riga` per i propri, `chiedi_a` per gli
+    altrui), senza path.
+  - **Log d'uso:** `trova` e `trova-posta`, e `trova-vuota` senza risultati; mai le parole.
+  - **Cosa resta scoperto:** cercando un nome si sa chi ne ha scritto (casella, mittente, data). È un freno contro
+    l'uso distratto, non una protezione: gli agenti girano con lo stesso utente del Mac e `MR_CASELLA` la dichiara
+    chi chiama, quindi chiunque può leggere i file o dichiarare un'altra casella. La regola resta: un messaggio
+    altrui non si apre, si chiede alla casella.
 - **`mr trova <parole>`:** cerca le parole (minuscole, senza accenti, senza parole vuote) in titolo, id,
   nome del file, type, owner, workspace, repo, percorso e riassunto. Ordine: prima i doc con più parole
   trovate, a parità i vivi prima degli storici, poi il peso del campo (titolo > id > type/owner >
@@ -325,7 +455,7 @@ lavora, non solo per chi mantiene i doc.
   `trova` + `impact` degli altri workspace sul totale delle loro invocazioni. `--tsv` per
   `mr-performance.tsv`, che tiene arch.
 - **Log locale d'uso** (0.6-z41, seconda eccezione alla regola `--write`, valida dal merge; `lib/registro-uso.mjs`): ogni
-  invocazione di un comando `mr`, di `giro` o di `mr-validate` incrementa una riga `giorno<TAB>comando<TAB>casella<TAB>n` in
+  invocazione di un comando `mr`, di `giro` o di `mr-validate` (più `trova-vuota` per un `trova` senza risultati, 0.6-z48: `uso.mjs --log` ne dà la quota) incrementa una riga `giorno<TAB>comando<TAB>casella<TAB>n` in
   `~/.mr/uso/AAAA-MM.tsv` (`MR_USO_DIR` per i test; giorno UTC). Mai argomenti, path, parole cercate o output.
   Casella: `MR_CASELLA`, altrimenti il nome della cartella radice del repo git corrente, altrimenti `-`.
   Cartella 700, file 600; nessun log dalla cartella di IUD; `MR_LOG=0` lo spegne; gli errori del log sono silenziosi e non

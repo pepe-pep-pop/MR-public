@@ -189,7 +189,8 @@ export function intestazioneCodice(text) {
 /** voce dell'indice per un file di codice: titolo e riassunto dal solo commento di testa */
 function voceStrumento(rel, text, { view, workspace, repo }) {
   const { righe } = intestazioneCodice(text);
-  const prima = righe.find((r) => r.trim());
+  // 0.6-z48: righe di sole cornici («=====», «-----») non sono un titolo: la prima con almeno una lettera
+  const prima = righe.find((r) => /\p{L}/u.test(r));
   const senza = !prima;
   const nome = rel.replace(/\.[^./]+$/, '');
   let titolo = senza ? nome : pulito(prima, INTESTAZIONE_MAX);
@@ -202,6 +203,25 @@ function voceStrumento(rel, text, { view, workspace, repo }) {
     sensibile,
     voce: { id: '', titolo, type: 'strumento', owner: '', status: '', last_updated: '', percorso: join(view.root, rel), riassunto, stato: 'vivo', workspace, repo },
   };
+}
+
+/**
+ * 0.6-z50: un doc sotto `_out/` entra nell'indice? Ritorna il motivo dell'esclusione o null.
+ * Fuori le cartelle `_output…` (come prima), `cartella-riservata/` e ogni cartella `commenti/` sotto `_out/`.
+ */
+export function esclusoOut(rel) {
+  const dirs = rel.toLowerCase().split('/').slice(0, -1);
+  const i = dirs.indexOf('_out');
+  if (i < 0) return 'generati (_output…/)';
+  const sotto = dirs.slice(i + 1);
+  if (sotto.includes('cartella-riservata')) return '_out/: cartella-riservata';
+  if (sotto.includes('commenti')) return '_out/: commenti/';
+  return null;
+}
+
+/** 0.6-z50: il doc dell'indice sta sotto `_out/`? (output: path:riga, senza titolo, sezione né testo) */
+export function inOut(percorso) {
+  return /(^|\/)_out\//.test(String(percorso || ''));
 }
 
 /**
@@ -237,8 +257,15 @@ export function vociRepo(view, prefix, { workspace, regole = [] }) {
     if (nv && (nv.gruppo === 'codice' || nv.gruppo === 'segreti')) { conta(nv.gruppo); continue; }
     if (nv && nv.gruppo === 'regola' && nv.motivo === 'regola doc:') { conta('altro repo (doc:)'); continue; }
     if (nv && nv.gruppo === 'storico' && isFixture(nv.motivo)) { conta('fixture'); continue; }
-    // 0.6-z29 (F5): _out/ e _output*/ sono copie generate di doc che stanno altrove: fuori dall'indice
-    if (nv && nv.gruppo === 'storico' && nv.motivo.startsWith('_out/')) { conta('generati (_out/)'); continue; }
+    // 0.6-z29 (F5): _out/ e _output*/ sono copie generate di doc che stanno altrove: fuori dall'indice.
+    // 0.6-z50 (il maintainer, 27/12): _out/ entra (storico, titolo dal nome del file, senza riassunto), tranne
+    // cartella-riservata/ e le cartelle commenti/ sotto _out/; _output*/ resta fuori
+    let out = false;
+    if (nv && nv.gruppo === 'storico' && nv.motivo.startsWith('_out/')) {
+      const escl = esclusoOut(rel);
+      if (escl) { conta(escl); continue; }
+      out = true;
+    }
     let text;
     try {
       text = view.readFile(rel);
@@ -257,7 +284,8 @@ export function vociRepo(view, prefix, { workspace, regole = [] }) {
     // 0.6-z37 (C): un doc datato con «Stato: da inviare|aperta|in corso» in testa è vivo (stessa regola del giro)
     const vivoTesto = nv && nv.gruppo === 'storico' ? vivoDichiarato(nv.motivo, text) : null;
     const storico = motivo && !((dichiaratoVivo && percorsoSolo(motivo)) || vivoTesto);
-    const { titolo, riassunto } = titoloERiassunto(text, rel, fm);
+    // _out/: niente testo nell'indice, solo il nome del file (l'output dà path:riga)
+    const { titolo, riassunto } = out ? { titolo: pulito(basename(rel, '.md'), TITOLO_MAX), riassunto: '' } : titoloERiassunto(text, rel, fm);
     const s = (k) => (typeof fm[k] === 'string' ? pulito(fm[k], 80) : '');
     voci.push({
       id: s('id'), titolo, type: s('type'), owner: s('owner'), status: s('status'), last_updated: s('last_updated'),
@@ -491,11 +519,7 @@ export function cercaNelTesto(voci, { frasi = [], parole: ps = [] }, { max = 10,
   for (const v of voci) {
     let testo;
     try { testo = leggi(v.percorso); } catch { continue; }
-    // 0.6-z47: di uno strumento di codice si cerca solo nel commento di testa (le righe restano al loro posto)
-    if (v.type === 'strumento') {
-      const h = intestazioneCodice(testo);
-      testo = h.grezzo.length ? '\n'.repeat(h.inizio - 1) + h.grezzo.join('\n') : '';
-    }
+    testo = testoCercabile(v, testo);
     const n = norm(testo);
     // 0.6-z32 (F): senza frasi, conta quante parole ci sono nel doc; bastano tutte o almeno 2 (con 1
     // parola sola, quella). Più parole trovate = più in alto.
@@ -517,10 +541,50 @@ export function cercaNelTesto(voci, { frasi = [], parole: ps = [] }, { max = 10,
       const h = (originali[i] || '').match(/^#{1,6}\s+(.+)$/);
       if (h) { sezione = pulito(testoPiano(h[1]), 80); break; }
     }
-    if (datiSensibili(sezione)) sezione = '';
+    if (datiSensibili(sezione) || inOut(v.percorso)) sezione = '';
     const occorrenze = fr.length ? fr.reduce((a, f) => a + n.replace(/\s+/g, ' ').split(f).length - 1, 0) : ps.reduce((a, p) => a + n.split(p).length - 1, 0);
     trovati.push({ ...v, riga: riga + 1, sezione, occorrenze, parole_nel_testo: fr.length ? null : presenti });
   }
   trovati.sort((a, b) => (b.parole_nel_testo ?? 0) - (a.parole_nel_testo ?? 0) || rumore(a) - rumore(b) || (a.stato === 'vivo' ? 0 : 1) - (b.stato === 'vivo' ? 0 : 1) || b.occorrenze - a.occorrenze || String(b.last_updated).localeCompare(String(a.last_updated)) || a.percorso.localeCompare(b.percorso));
-  return { totale: trovati.length, completi: fr.length ? trovati.length : trovati.filter((t) => t.parole_nel_testo === ps.length).length, risultati: trovati.slice(0, max) };
+  const out = { totale: trovati.length, completi: fr.length ? trovati.length : trovati.filter((t) => t.parole_nel_testo === ps.length).length, risultati: trovati.slice(0, max) };
+  // 0.6-z48: tutti i percorsi, per «altri N» dell'output corto; non enumerabile: --json non cambia
+  return Object.defineProperty(out, 'percorsi', { value: trovati.map((t) => t.percorso) });
+}
+
+// 0.6-z47: di uno strumento di codice si cerca solo nel commento di testa (le righe restano al loro posto)
+function testoCercabile(v, testo) {
+  if (v.type !== 'strumento') return testo;
+  const h = intestazioneCodice(testo);
+  return h.grezzo.length ? '\n'.repeat(h.inizio - 1) + h.grezzo.join('\n') : '';
+}
+
+/** l'id compare nel testo (doc o messaggio intero)? Per repo#N vale anche #N con il nome del repo nel testo */
+export function idNelTesto(x, testo) {
+  return x.re.test(testo) || (!!x.reN && x.reN.test(testo) && x.reRepo.test(testo));
+}
+
+/** l'id compare nella riga? Da usare solo su un testo per cui idNelTesto è vero */
+export function idNellaRiga(x, riga) {
+  return x.re.test(riga) || (!!x.reN && x.reN.test(riga));
+}
+
+/**
+ * ricerca per id (0.6-z48): la stringa esatta nel testo dei doc (stesso corpus di cercaNelTesto). Per
+ * ogni doc la prima riga con un id, mai il testo. Ordine: più id, più parole della query, vivi, data.
+ * @param {object[]} voci
+ * @param {{ids: Array<{id: string, re: RegExp}>, parole?: string[]}} q
+ */
+export function cercaId(voci, { ids, parole: ps = [] }, { leggi = (p) => readFileSync(p, 'utf-8') } = {}) {
+  const trovati = [];
+  for (const v of voci) {
+    let testo;
+    try { testo = testoCercabile(v, leggi(v.percorso)); } catch { continue; }
+    const presenti = ids.filter((x) => idNelTesto(x, testo));
+    if (!presenti.length) continue;
+    const riga = testo.replace(/\r\n?/g, '\n').split('\n').findIndex((l) => presenti.some((x) => idNellaRiga(x, l)));
+    const n = norm(testo);
+    trovati.push({ ...v, riga: riga + 1, id_trovati: presenti.length, parole_nel_testo: ps.filter((p) => n.includes(p)).length });
+  }
+  trovati.sort((a, b) => b.id_trovati - a.id_trovati || b.parole_nel_testo - a.parole_nel_testo || rumore(a) - rumore(b) || (a.stato === 'vivo' ? 0 : 1) - (b.stato === 'vivo' ? 0 : 1) || String(b.last_updated).localeCompare(String(a.last_updated)) || a.percorso.localeCompare(b.percorso));
+  return trovati;
 }

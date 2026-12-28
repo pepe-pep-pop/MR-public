@@ -8,6 +8,7 @@
 
 import { summarize } from './claims.mjs';
 import { claimMostrabile } from './drift.mjs';
+import { FORMATO } from './contratto.mjs';
 
 /** un record di affermazione per l'output: testo e chiave oscurati e tagliati (0.6-z13, R2) */
 export function recordMostrabile(r) {
@@ -17,7 +18,7 @@ export function recordMostrabile(r) {
 }
 
 export function toJson(meta, records) {
-  return JSON.stringify({ ...meta, summary: summarize(records), claims: records.map(recordMostrabile) }, null, 2);
+  return JSON.stringify({ formato: FORMATO, ...meta, summary: summarize(records), claims: records.map(recordMostrabile) }, null, 2);
 }
 
 function cell(s) {
@@ -199,6 +200,7 @@ export function impactToMarkdown(meta, items) {
   const piste = vivi.filter((i) => !forteDoc.has(i.doc));
   const pisteDoc = [...new Set(piste.map((i) => i.doc))];
   L.push(`File toccati: ${meta.touched_files.length} · doc esaminati: ${meta.docs} (${meta.docs_repo})${meta.contenitori?.length ? ` + ${meta.contenitori.map((c) => `${c.docs} (${c.repo})`).join(' + ')} nei repo contenitori` : ''}${meta.fuori_repo?.docs ? ` + ${meta.fuori_repo.docs} in ${meta.fuori_repo.repo} altri repo che lo nominano` : ''} · da ricontrollare: ${forteDoc.size}${pisteDoc.length ? ` · piste in più: ${pisteDoc.length}` : ''}`);
+  if (meta.registro) L.push(`Registro dei repo: ${meta.registro}.`);
   if (meta.touched_version_only) L.push(`Non contati: ${meta.touched_version_only} file con il solo numero di versione del pacchetto cambiato (package.json / package-lock.json).`);
   L.push('');
   const live = vivi.filter((i) => forteDoc.has(i.doc));

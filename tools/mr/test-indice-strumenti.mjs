@@ -34,6 +34,7 @@ function repoFinto(nome, regole) {
   write(w, 'strumenti/blocco.js', '"use strict";\n/**\n * Esporta i moduli del cruscotto.\n * Usa la cartella di lavoro.\n */\nexport const a = "altra_parola_nel_corpo";\n');
   write(w, 'strumenti/pulisci.sh', '#!/bin/bash\n# Pulisce i file temporanei.\n# Va lanciato a mano.\nset -e\nrm -f /tmp/x # corpo_sh\n');
   write(w, 'strumenti/docs.py', '#!/usr/bin/env python3\nimport os\nfrom sys import argv\n"""Calcola il riepilogo mensile.\n\nSecondo paragrafo.\n"""\nprint("corpo_py")\n');
+  write(w, 'strumenti/cornice.sh', '#!/bin/bash\n# ==========================\n# Ruota i log del server.\n# ==========================\nset -e\n');
   write(w, 'strumenti/nudo.ts', 'export const n = 1;\nexport const m = "parola_nuda";\n');
   write(w, 'strumenti/contatto.mjs', '// Avvisa nome.cognome@example.com quando il servizio cade.\nexport const c = 1;\n');
   write(w, 'strumenti/chiave.mjs', '// Configura l\'accesso: password = "abcd1234efgh5678ijkl"\nexport const k = 1;\n');
@@ -82,6 +83,7 @@ test('commento a blocco dopo "use strict"', () => {
 });
 test('commento # dopo shebang (set -e fuori) e docstring Python dopo import', () => {
   assert(v('pulisci.sh').titolo === 'Pulisce i file temporanei.' && v('pulisci.sh').riassunto === 'Pulisce i file temporanei. Va lanciato a mano.', JSON.stringify(v('pulisci.sh')));
+  assert(v('cornice.sh').titolo === 'Ruota i log del server.', 'cornice: titolo dalla prima riga con lettere ' + JSON.stringify(v('cornice.sh')));
   assert(v('docs.py').titolo === 'Calcola il riepilogo mensile.' && v('docs.py').riassunto.includes('Secondo paragrafo'), JSON.stringify(v('docs.py')));
 });
 test('file senza commento: entra col titolo dal path, riassunto vuoto, contato', () => {
@@ -99,7 +101,7 @@ test('email o segreto nel commento: riassunto vuoto, titolo dal path; contati', 
 test('titolo al massimo 100 caratteri; estensioni, segreti, cartelle personali e path fuori regola esclusi', () => {
   assert(v('lungo.mjs').titolo.length <= 100, String(v('lungo.mjs').titolo.length));
   for (const n of ['.env.sh', 'dati.json', 'nota.md', 'studenti/x.mjs', 'fuori.mjs']) assert(!str.some((x) => x.percorso.endsWith(n)), `entrato: ${n}`);
-  assert(str.length === 8, String(str.length));
+  assert(str.length === 9, String(str.length)); // 0.6-z48: più cornice.sh
 });
 
 test('cercaNelTesto: trova una parola nell\'intestazione, non una che sta solo nel corpo', () => {
@@ -110,7 +112,7 @@ test('cercaNelTesto: trova una parola nell\'intestazione, non una che sta solo n
   assert(cerca('cruscotto').includes('blocco.js'), 'intestazione a blocco non trovata');
 });
 test('mr trova: voce segnata «strumento», senza owner; --type strumento filtra', () => {
-  const o = lancia(con, 'trova', 'sonda', '--senza-rinnovo');
+  const o = lancia(con, 'trova', 'sonda', '--senza-rinnovo', '--tutti');
   assert(o.status === 0 && /sonda\.mjs/.test(o.stdout) && /— strumento/.test(o.stdout) && !/owner \?/.test(o.stdout.split('\n').filter((l) => /sonda/.test(l) && /\*\*/.test(l)).join('\n')), o.stdout + o.stderr);
   const j = JSON.parse(lancia(con, 'trova', 'servizi', '--type', 'strumento', '--senza-rinnovo', '--json').stdout);
   assert(j.risultati.length >= 1 && j.risultati.every((x) => x.type === 'strumento'), JSON.stringify(j.risultati.map((x) => x.type)));

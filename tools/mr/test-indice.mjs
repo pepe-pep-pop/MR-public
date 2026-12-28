@@ -142,7 +142,7 @@ test('titoloERiassunto e datiSensibili: tabelle, codice e titoli saltati; telefo
 
 test('trova: vivi prima degli storici a parità di parole, owner e percorso nel report', () => {
   const t0 = Date.now();
-  const r = run(MR, 'trova', 'deploy', 'vps');
+  const r = run(MR, 'trova', 'deploy', 'vps', '--tutti');
   assert(Date.now() - t0 < 1000, `lento: ${Date.now() - t0} ms`);
   assert(r.code === 0, `exit ${r.code}: ${r.err}`);
   const righe = r.out.split('\n').filter((l) => /^\d+\. /.test(l));
@@ -182,9 +182,9 @@ test('trova: ordine (più parole trovate, poi vivi, poi punteggio) e prefissi', 
 });
 
 test('trova (0.6-z21): più parole senza un doc che le contenga tutte → avviso di risultati parziali', () => {
-  const r = run(MR, 'trova', 'deploy', 'inesistentissimo');
+  const r = run(MR, 'trova', 'deploy', 'inesistentissimo', '--tutti');
   assert(r.code === 0 && /Nessun doc contiene tutte le 2 parole/.test(r.out), r.out);
-  assert(!/Nessun doc contiene tutte/.test(run(MR, 'trova', 'deploy', 'vps').out), 'avviso con risultati completi');
+  assert(!/Nessun doc contiene tutte/.test(run(MR, 'trova', 'deploy', 'vps', '--tutti').out), 'avviso con risultati completi');
   assert(JSON.parse(run(MR, 'trova', 'deploy', 'inesistentissimo', '--json').out).completi === 0, 'completi');
 });
 
@@ -210,7 +210,7 @@ test('parole (0.6-z25): trattino e punto tengono il nome intero; underscore nei 
 });
 
 test('trova nel testo (0.6-z23): frase esatta, nome con underscore, --testo; riga e sezione, mai il testo della riga', () => {
-  const f = run(MR, 'trova', 'verificabile fino al');
+  const f = run(MR, 'trova', 'verificabile fino al', '--tutti');
   assert(f.code === 0 && /## Nel testo dei doc — 1 di 1 \(frase esatta: «verificabile fino al»\)/.test(f.out), f.out);
   assert(f.out.includes(`${join(app, 'docs/procedura.md')}:7`) && /riga 7, sezione «Scadenze», 1 volta/.test(f.out), f.out);
   assert(!f.out.includes('Mario') && !f.out.includes('candidati'), 'testo della riga o cartella esclusa nell\'output');
@@ -218,13 +218,13 @@ test('trova nel testo (0.6-z23): frase esatta, nome con underscore, --testo; rig
   const u = JSON.parse(run(MR, 'trova', 'codice_speciale_xyz', '--json').out);
   // 0.6-z37 (B): un nome composto senza doc completi per titolo si cerca alla lettera, come una frase
   assert(u.completi === 0 && u.testo && u.testo.motivo === 'nome composto alla lettera' && u.testo.frasi[0] === 'codice_speciale_xyz' && u.testo.risultati[0].riga === 8, JSON.stringify(u.testo));
-  const um = run(MR, 'trova', 'codice_speciale_xyz').out;
+  const um = run(MR, 'trova', 'codice_speciale_xyz', '--tutti').out;
   assert(!/— 0 di 0/.test(um) && /^# Trova «codice_speciale_xyz» — \d+ di \d+ nel testo/m.test(um) && esitoTrova(um).risultati >= 1, `intestazione senza «0 di 0» (B)\n${um.slice(0, 300)}`);
   const t = JSON.parse(run(MR, 'trova', 'deploy', '--testo', '--json').out);
   assert(t.testo && t.testo.motivo === '--testo' && t.testo.totale >= 1, JSON.stringify(t.testo));
   const n = JSON.parse(run(MR, 'trova', 'deploy', 'vps', '--json').out);
   assert(n.completi >= 1 && n.testo && n.testo.motivo === 'anche nel testo', 'testo cercato anche con risultati completi (0.6-z26)');
-  assert(/né nel titolo né nel testo/.test(run(MR, 'trova', 'parolachenonesiste').out), 'nessun risultato');
+  assert(/né nel titolo né nel testo/.test(run(MR, 'trova', 'parolachenonesiste', '--tutti').out), 'nessun risultato');
   assert(run(MR, 'claims', 'x.md', '--testo').code === 2, '--testo fuori da trova');
 });
 
@@ -234,7 +234,7 @@ test('trova (0.6-z26, F2): frase assente → parole in qualunque ordine; prefiss
   const vs = [{ titolo: 'Update del deploy', percorso: '/a/u.md', stato: 'vivo' }];
   const r = trova(vs, 'updateexisting');
   assert(r.risultati.length === 1 && r.risultati[0].parole_intere === 0, JSON.stringify(r.risultati));
-  const o = run(MR, 'trova', 'introduzione', 'codice_speciale_xyz').out;
+  const o = run(MR, 'trova', 'introduzione', 'codice_speciale_xyz', '--tutti').out;
   assert(o.indexOf('## Nel testo dei doc') < o.indexOf('## Per titolo'), o);
 });
 
@@ -275,10 +275,10 @@ test('indice (0.6-z27, F3): status active o draft prevale sulle regole di percor
   assert(!st('copia.md') || st('copia.md') === 'storico', '_out');
 });
 
-test('indice (0.6-z29, F5): _out/ fuori; .tsv solo con registro:, titolo dal nome e colonne; cercabile nel testo', () => {
+test('indice (0.6-z29, F5; z50): _output…/ fuori (_out/ entra dalla z50); .tsv solo con registro:, titolo dal nome e colonne; cercabile nel testo', () => {
   const w = join(base, 'ws5', 'reg');
   write(w, 'README.md', FM('reg/readme', 'Registri'));
-  write(w, '_out/copia.md', FM('reg/copia', 'Copia generata'));
+  write(w, '_output/copia.md', FM('reg/copia', 'Copia generata'));
   write(w, 'registro/workflow.tsv', 'workflow\tproperty_lette\tproperty_scritte\nwf1\tpercorso_didattico_3_0\tx\n');
   write(w, 'export/lead.tsv', 'nome\temail\nMario\tmario@example.com\n');
   write(w, 'mr.claims.ignore', 'registro:registro/*.tsv\nregistro:export/*.tsv\n');
@@ -289,12 +289,12 @@ test('indice (0.6-z29, F5): _out/ fuori; .tsv solo con registro:, titolo dal nom
   const d5 = join(base, 'indice-f5');
   const env5 = { ...process.env, MR_INDICE_DIR: d5, MR_INDICE_ARCH: join(base, 'ws5', 'indice.md') };
   const r = spawnSync(process.execPath, [MR, 'indice', '--indice', join(base, 'ws5', 'indice.md'), '--write'], { cwd: base, encoding: 'utf-8', env: env5 });
-  assert(r.status === 0 && /generati \(_out\/\) 1/.test(r.stdout), r.stdout + r.stderr);
+  assert(r.status === 0 && /generati \(_output…\/\) 1/.test(r.stdout), r.stdout + r.stderr);
   const t = readFileSync(join(d5, 'INDICE_DOC.tsv'), 'utf-8');
   const vs = fromTsv(t);
   const wf = vs.find((v) => v.percorso.endsWith('workflow.tsv'));
   assert(wf && wf.type === 'registro' && wf.titolo === 'workflow.tsv' && wf.riassunto === 'colonne: workflow, property_lette, property_scritte', JSON.stringify(wf));
-  assert(!vs.some((v) => v.percorso.includes('_out/')), '_out nell\'indice');
+  assert(!vs.some((v) => v.percorso.includes('_output/')), '_output nell\'indice');
   assert(!vs.some((v) => v.percorso.endsWith('lead.tsv')) && !t.includes('example.com'), 'export con dati personali indicizzato');
   const q = JSON.parse(spawnSync(process.execPath, [MR, 'trova', 'percorso_didattico_3_0', '--json'], { cwd: base, encoding: 'utf-8', env: env5 }).stdout);
   assert(q.testo.risultati.length === 1 && q.testo.risultati[0].percorso.endsWith('workflow.tsv') && q.testo.risultati[0].riga === 2, JSON.stringify(q.testo));
@@ -340,7 +340,7 @@ test('trova: indice mancante → errore chiaro, exit 2', () => {
 test('trova (0.6-z24): indice assente o di più di un giorno → rigenerato; fresco o --senza-rinnovo → no', () => {
   const d = join(base, 'indice-rinnovo');
   const tsv = join(d, 'INDICE_DOC.tsv');
-  const t = (...a) => spawnSync(process.execPath, [MR, 'trova', 'deploy', ...a], { cwd: base, encoding: 'utf-8', env: { ...process.env, MR_INDICE_DIR: d, MR_INDICE_ARCH: indiceWs } });
+  const t = (...a) => spawnSync(process.execPath, [MR, 'trova', 'deploy', '--tutti', ...a], { cwd: base, encoding: 'utf-8', env: { ...process.env, MR_INDICE_DIR: d, MR_INDICE_ARCH: indiceWs } });
   const runIndiceInTest = () => spawnSync(process.execPath, [MR, 'indice', '--indice', indiceWs, '--write'], { cwd: base, encoding: 'utf-8', env: { ...process.env, MR_INDICE_DIR: d } });
   const r1 = t();
   assert(r1.status === 0 && /Indice rigenerato/.test(r1.stdout) && existsSync(tsv), `${r1.status} ${r1.stdout} ${r1.stderr}`);

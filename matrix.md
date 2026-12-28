@@ -242,7 +242,7 @@ scritture incrociate. Non è un nuovo formato: stesso schema 0.5, vincoli in pi�
 
 Effetti sui controlli:
 - livello 3 (simmetria `depends_on ↔ required_by`): non si applica, l'inverso è calcolato;
-- livello 4 (vincoli di tipo): per `spec` e `capsule` "almeno un `required_by`" usa l'inverso calcolato.
+- livello 4 (vincoli di tipo): per `spec` e `capsule` "almeno un `required_by`" non si applica (0.6-z48: l'inverso si calcola solo sui file validati, e un doc da solo darebbe un falso avviso).
 
 Scanner: `mr-scanner --write --profile light` non tocca i doc; scrive solo il registry §4.1 di
 `matrix.md` e `mr-status.json` (con `computed_*` e `required_by` per ogni id).

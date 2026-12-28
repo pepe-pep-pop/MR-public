@@ -27,6 +27,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { RepoView } from './repo.mjs';
+import { ErroreUso } from './contratto.mjs';
 
 export const REPOS_FILE = 'mr.repos.yaml';
 
@@ -102,13 +103,13 @@ export class RepoMap {
       if (unknown.length) errors.push(`map[${i}]: repo non dichiarati in repos: ${unknown.join(', ')}`);
       this.rules.push({ docs: String(r.docs), re: globToRegex(String(r.docs)), names: r.repos.map(String), externals: externals(r.esterni, `map[${i}]`) });
     }
-    if (errors.length) throw new Error(`${source}: ${errors.join('; ')}`);
+    if (errors.length) throw new ErroreUso(`${source}: ${errors.join('; ')}`);
   }
 
   /** carica mr.repos.yaml dalla root del repo dei doc (o da un file esplicito); null se assente */
   static load(docRepo, file = null, codeRev = null) {
     if (file) {
-      if (!existsSync(file)) throw new Error(`mappa dei repo non trovata: ${file}`);
+      if (!existsSync(file)) throw new ErroreUso(`mappa dei repo non trovata: ${file}`);
       // i path dei repo in un file esterno sono relativi alla root del repo dei doc
       return new RepoMap(docRepo, readFileSync(file, 'utf-8'), docRepo.root, codeRev, file);
     }

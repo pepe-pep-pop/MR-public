@@ -12,15 +12,18 @@
  * Il livello usato va sempre nel report. Funzioni pure: nessun I/O.
  */
 
-import { definitionRegexes, escapeRe } from './lookup.mjs';
+import { definitionRegexes, escapeRe, rigaNonAscii } from './lookup.mjs';
 
 const MAX_LINES = 400;
 
-function sqlRegexes(name) {
+function sqlRegexes(name, unicode = false) {
   const n = escapeRe(name);
+  // 0.6-z52: classi Unicode solo per le righe con caratteri non ASCII (vedi lookup.mjs, rigaNonAscii)
+  const w = unicode ? '\\p{L}\\p{N}_' : '\\w';
+  const f = unicode ? 'iu' : 'i';
   return [
-    new RegExp(`create\\s+(?:or\\s+replace\\s+)?(?:table|view|materialized\\s+view|function|procedure|type|trigger|policy|index)\\s+(?:if\\s+not\\s+exists\\s+)?(?:[\\w"]+\\.)?"?${n}"?(?![\\w$])`, 'i'),
-    new RegExp(`alter\\s+table\\s+(?:only\\s+)?(?:[\\w"]+\\.)?"?${n}"?(?![\\w$])`, 'i'),
+    new RegExp(`create\\s+(?:or\\s+replace\\s+)?(?:table|view|materialized\\s+view|function|procedure|type|trigger|policy|index)\\s+(?:if\\s+not\\s+exists\\s+)?(?:[${w}"]+\\.)?"?${n}"?(?![${w}$])`, f),
+    new RegExp(`alter\\s+table\\s+(?:only\\s+)?(?:[${w}"]+\\.)?"?${n}"?(?![${w}$])`, f),
   ];
 }
 
@@ -136,21 +139,41 @@ function sqlEnd(lines, start) {
  */
 export function findSymbol(text, symbol, path) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const isIdent = /^[A-Za-z_$][\w$]*$/.test(symbol);
+  // 0.6-z52: lettere Unicode negli identificatori (èTesterScelto, perché)
+  const isIdent = /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(symbol);
   const kind = lang(path);
-  const res = [
-    ...(isIdent ? (kind === 'sql' ? sqlRegexes(symbol) : [...definitionRegexes(symbol), ...sqlRegexes(symbol)]) : []),
+  const costruisci = (u) => [
+    ...(isIdent ? (kind === 'sql' ? sqlRegexes(symbol, u) : [...definitionRegexes(symbol, u), ...sqlRegexes(symbol, u)]) : []),
     ...routeRegexes(symbol),
   ];
+  const resA = costruisci(false);
+  let resU = null;
+  // un nome con caratteri non ASCII non può stare in una riga solo ASCII
+  const nomeNonAscii = rigaNonAscii(symbol);
+  // ogni regex di definizione contiene il nome: le righe senza il nome (senza distinguere maiuscole, per
+  // l'SQL) si scartano con un confronto di testo, prima di qualunque regex (0.6-z52, tempi nel report)
+  const basso = symbol.toLowerCase();
   for (let i = 0; i < lines.length; i++) {
-    if (!res.some((r) => r.test(lines[i]))) continue;
+    if (isIdent && !lines[i].toLowerCase().includes(basso)) continue;
+    const u = rigaNonAscii(lines[i]);
+    if (nomeNonAscii && !u) continue;
+    // prima la versione ASCII (trova almeno quello che trova la Unicode), poi la conferma Unicode
+    if (!resA.some((r) => r.test(lines[i]))) continue;
+    if (u && !(resU ??= costruisci(true)).some((r) => r.test(lines[i]))) continue;
     const endIdx = kind === 'python' ? pythonEnd(lines, i) : kind === 'sql' ? sqlEnd(lines, i) : braceEnd(lines, i);
     return { level: 'regex', start: i + 1, end: endIdx + 1, body: lines.slice(i, endIdx + 1).join('\n') };
   }
   // nessuna definizione: righe in cui il nome compare come parola
   if (isIdent) {
-    const word = new RegExp(`(?:^|[^\\w$])${escapeRe(symbol)}(?![\\w$])`);
-    const idx = lines.map((l, i) => (word.test(l) ? i : -1)).filter((i) => i >= 0);
+    const wordA = new RegExp(`(?:^|[^\\w$])${escapeRe(symbol)}(?![\\w$])`);
+    const wordU = new RegExp(`(?:^|[^\\p{L}\\p{N}_$])${escapeRe(symbol)}(?![\\p{L}\\p{N}_$])`, 'u');
+    const idx = lines.map((l, i) => {
+      if (!l.includes(symbol)) return -1;
+      const u = rigaNonAscii(l);
+      if (nomeNonAscii && !u) return -1;
+      if (!wordA.test(l)) return -1;
+      return !u || wordU.test(l) ? i : -1;
+    }).filter((i) => i >= 0);
     if (idx.length) {
       return {
         level: 'occurrences',
@@ -174,11 +197,18 @@ export function normalizeBody(body) {
 }
 
 // nomi di funzione definiti in una riga (0.6-z5): function X, const X = (…) =>, metodo X(…) {, def X
-const FN_NAME = [
+// 0.6-z52: versione ASCII per le righe solo ASCII, Unicode per le altre
+const FN_NAME_ASCII = [
   /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/,
   /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(|[A-Za-z_$][\w$]*\s*=>|function\b)/,
   /^\s*(?:(?:public|private|protected|static|async|override|readonly)\s+)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::[^{]+)?\{\s*$/,
   /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)/,
+];
+const FN_NAME = [
+  /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([\p{L}_$][\p{L}\p{N}_$]*)/u,
+  /^\s*(?:export\s+)?(?:const|let|var)\s+([\p{L}_$][\p{L}\p{N}_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(|[\p{L}_$][\p{L}\p{N}_$]*\s*=>|function\b)/u,
+  /^\s*(?:(?:public|private|protected|static|async|override|readonly)\s+)*([\p{L}_$][\p{L}\p{N}_$]*)\s*\([^)]*\)\s*(?::[^{]+)?\{\s*$/u,
+  /^\s*(?:async\s+)?def\s+([\p{L}_][\p{L}\p{N}_]*)/u,
 ];
 const NOT_FN = new Set(['if', 'for', 'while', 'switch', 'catch', 'with', 'return', 'function', 'else']);
 
@@ -194,7 +224,7 @@ export function enclosingFunction(text, path, righe) {
   let best = null;
   const visti = new Set();
   for (let i = 0; i < lines.length && i < lo; i++) {
-    for (const re of FN_NAME) {
+    for (const re of (rigaNonAscii(lines[i]) ? FN_NAME : FN_NAME_ASCII)) {
       const m = lines[i].match(re);
       if (!m || NOT_FN.has(m[1]) || visti.has(m[1])) continue;
       visti.add(m[1]);

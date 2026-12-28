@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { findSymbol } from './lib/symbols.mjs';
+import { findSymbol, enclosingFunction } from './lib/symbols.mjs';
 import { readCodeRefs } from './lib/coderefs.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -85,6 +85,19 @@ test('findSymbol: livelli regex (TS, Python, SQL) e occorrenze', () => {
   const route = "app.post('/api/ordini', async (c) => {\n  return c.json(1)\n})\n";
   const s5 = findSymbol(route, 'POST /api/ordini', 'r.ts');
   assert(s5 && s5.start === 1 && s5.end === 3, `route: ${JSON.stringify(s5)}`);
+});
+
+test('findSymbol (0.6-z52): identificatori con lettere accentate; nessun nome trovato dentro uno più lungo', () => {
+  const t = 'export function èTesterScelto(x) {\n  return città(x);\n}\nconst perché = (a) => a;\n';
+  const d = findSymbol(t, 'èTesterScelto', 'a.ts');
+  assert(d && d.level === 'regex' && d.start === 1 && d.end === 3, JSON.stringify(d));
+  assert(findSymbol(t, 'TesterScelto', 'a.ts') === null, 'TesterScelto trovato dentro èTesterScelto');
+  const p = findSymbol(t, 'perché', 'a.ts');
+  assert(p && p.level === 'regex' && p.start === 4, JSON.stringify(p));
+  const e = enclosingFunction(t, 'a.ts', [2]);
+  assert(e && e.name === 'èTesterScelto', JSON.stringify(e));
+  const q = findSymbol('create table public.lezioni_città (id int);\n', 'lezioni_città', 'x.sql');
+  assert(q && q.level === 'regex', JSON.stringify(q));
 });
 
 test('readCodeRefs: hash di commit tutti cifre o «scientifici» restano stringhe esatte', () => {

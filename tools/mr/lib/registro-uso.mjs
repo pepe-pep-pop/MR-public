@@ -7,6 +7,8 @@
  *
  *   giorno<TAB>comando<TAB>casella<TAB>n        (giorno UTC, come `uso.mjs --dettaglio`)
  *
+ * `mr trova` senza risultati conta anche una riga `trova-vuota` (0.6-z48); `mr trova --posta` conta anche
+ * `trova-posta` (0.6-z50).
  * Mai argomenti, path, parole cercate o output. Casella: `MR_CASELLA`, altrimenti il nome della cartella
  * radice del repo git corrente (solo basename), altrimenti `-`; solo [A-Za-z0-9._-], al massimo 40.
  * Cartella 700, file 600 (anche se esistono già più larghi). Nessun log dalla cartella di IUD;
@@ -20,7 +22,7 @@ import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { percorsoIUD } from './iud.mjs';
 
-export const COMANDI_USO = ['claims', 'scan', 'impact', 'verify', 'trova', 'indice', 'vivi', 'env', 'stato', 'date', 'rivisto', 'remap', 'coverage', 'suggest-links', 'giro', 'validate'];
+export const COMANDI_USO = ['claims', 'scan', 'impact', 'verify', 'trova', 'trova-vuota', 'trova-posta', 'indice', 'vivi', 'env', 'stato', 'date', 'rivisto', 'remap', 'coverage', 'suggest-links', 'giro', 'validate'];
 
 export function cartellaUso() {
   return process.env.MR_USO_DIR || join(homedir(), '.mr', 'uso');

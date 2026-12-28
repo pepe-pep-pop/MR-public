@@ -19,6 +19,7 @@ import { gitSicuro } from '../../lib/git-sicuro.mjs';
 import { existsSync, readFileSync, statSync, lstatSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve, relative, sep, isAbsolute, basename } from 'node:path';
 import { findRepoRoot, hasExcludedSegment } from '../../lib/discover.mjs';
+import { ErroreUso } from './contratto.mjs';
 
 // 0.6-z9: anche .env.<nome>.example (.env.production.example) e .esempio: file d'esempio, senza valori
 const ENV_EXAMPLE = /(^|\/)\.env\.([A-Za-z0-9_-]+\.)?(example|sample|template|esempio)$/;
@@ -64,9 +65,9 @@ export function isSecretPath(relPath) {
  */
 export function scriviNelRepo(root, relPath, testo) {
   const abs = resolve(root, relPath);
-  if (lstatSync(abs).isSymbolicLink()) throw new Error(`scrittura rifiutata: ${relPath} è un symlink`);
+  if (lstatSync(abs).isSymbolicLink()) throw new ErroreUso(`scrittura rifiutata: ${relPath} è un symlink`);
   const rootReale = realpathSync(root);
-  if (!realpathSync(abs).startsWith(rootReale + sep)) throw new Error(`scrittura rifiutata: ${relPath} è fuori dal repo`);
+  if (!realpathSync(abs).startsWith(rootReale + sep)) throw new ErroreUso(`scrittura rifiutata: ${relPath} è fuori dal repo`);
   writeFileSync(abs, testo, 'utf-8');
 }
 
@@ -137,7 +138,13 @@ export class RepoView {
     const abs = resolve(path);
     const start = existsSync(abs) && statSync(abs).isFile() ? join(abs, '..') : abs;
     const root = findRepoRoot(start);
-    return root ? new RepoView(root, rev) : null;
+    if (!root) return null;
+    const view = new RepoView(root, rev);
+    // 0.6-z55: un --rev che non è un commit è un errore di chi chiama (exit 2), non un guasto di MR
+    if (rev) {
+      try { view.resolveRev(); } catch { throw new ErroreUso(`--rev: «${rev}» non è un commit di ${root}`); }
+    }
+    return view;
   }
 
   git(args, opts = {}) {
@@ -387,7 +394,7 @@ export class RepoView {
 
   /** legge un file (rifiuta i file con segreti e, nel working tree, i path che escono dal repo) */
   readFile(relPath) {
-    if (isSecretPath(relPath)) throw new Error(`lettura rifiutata (file con segreti): ${relPath}`);
+    if (isSecretPath(relPath)) throw new ErroreUso(`lettura rifiutata (file con segreti): ${relPath}`);
     if (this.rev) {
       // R13: buffer al limite; se il file è più grande git viene fermato (ENOBUFS) e il file si salta
       try {
@@ -398,7 +405,7 @@ export class RepoView {
       }
     }
     const p = this.percorsoSicuro(relPath);
-    if (!p) throw new Error(`lettura rifiutata (fuori dal repo o symlink verso un file con segreti): ${relPath}`);
+    if (!p) throw new ErroreUso(`lettura rifiutata (fuori dal repo o symlink verso un file con segreti): ${relPath}`);
     const dim = statSync(p).size;
     if (dim > limiteFile()) { registraSaltato(this.root, relPath, dim); return ''; }
     return readFileSync(p, 'utf-8');
