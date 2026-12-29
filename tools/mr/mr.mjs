@@ -54,7 +54,7 @@ import { coverage } from './lib/coverage.mjs';
 import { livello, haRegola, nelGiro, SOGLIA_VIVI } from './lib/stato.mjs';
 import { parseIndice, defaultIndice, workspaceRepos } from './lib/indice.mjs';
 import { costruisciIndice, scriviIndice, cartellaIndice, leggiIndice, trova, cercaNelTesto, cercaId, parole, pulito, inOut, INDICE_FILE } from './lib/indicedoc.mjs';
-import { casellaChiamante, cartellaPosta, costruisciIndicePosta, scriviIndicePosta, leggiIndicePosta, motivoRinnovoPosta, cercaPosta, queryRifiutata, postaToMarkdown, INDICE_POSTA_FILE, MAX_POSTA, MAX_POSTA_TUTTI } from './lib/posta.mjs';
+import { casellaChiamante, caselleValide, cartellaPosta, costruisciIndicePosta, scriviIndicePosta, leggiIndicePosta, motivoRinnovoPosta, cercaPosta, queryRifiutata, postaToMarkdown, INDICE_POSTA_FILE, MAX_POSTA, MAX_POSTA_TUTTI } from './lib/posta.mjs';
 import { leggiCaselle, casellaDi, idDellaQuery, cortoToMarkdown, idToMarkdown } from './lib/trovacorto.mjs';
 import { leggiRegistro, repoNelRegistro, radiceGit, notaTrova, notaImpact, confrontaIstruzioni } from './lib/registro.mjs';
 import { nomiLetti, nomiEsempi, nomiNeiDoc, confrontoEnv, loadEnvConfig, envFileEsterni } from './lib/env.mjs';
@@ -62,10 +62,11 @@ import { RemoteRepos, evaluateRemoteRef } from './lib/remote.mjs';
 import { proposeLinks, insertAnchors } from './lib/suggest.mjs';
 import { REDAZIONI_FILE, parseRedazioni, commitsDelFile, dateDaCommit, soloFrontmatterGit, dateImport, commitsDiTutti, dateDiTutti } from './lib/date.mjs';
 import { FORMATO, ErroreUso, eErroreUso, jsonOut, limitaUscita, uscitaTimeout, uscitaGuasto, MAX_TIMEOUT_MS } from './lib/contratto.mjs';
+import { applicaConfig, statoConfig, controllaPostaAccesa } from './lib/config.mjs';
 import { toJson, toMarkdown, scanToMarkdown, summarizeRefs, impactToMarkdown, ancoraToccata, NON_BLOCCA, recordMostrabile } from './lib/report.mjs';
 
-export const MR_VERSION = '0.6.0-z55';
-const COMMANDS = ['claims', 'scan', 'impact', 'verify', 'suggest-links', 'remap', 'coverage', 'rivisto', 'date', 'vivi', 'env', 'stato', 'indice', 'trova'];
+export const MR_VERSION = '0.6.0-z57';
+const COMMANDS = ['claims', 'scan', 'impact', 'verify', 'suggest-links', 'remap', 'coverage', 'rivisto', 'date', 'vivi', 'env', 'stato', 'indice', 'trova', 'config'];
 const WRITERS = new Set(['verify', 'suggest-links', 'remap', 'rivisto', 'indice']);
 
 const HELP = `
@@ -1441,6 +1442,7 @@ export function runTrova(opts) {
  * Regole in lib/posta.mjs. Indice a parte (INDICE_POSTA.tsv), rigenerato come quello dei doc.
  */
 export function runTrovaPosta(opts) {
+  controllaPostaAccesa();
   const casella = casellaChiamante();
   const q = opts.paths.join(' ').trim();
   if (!q) throw new ErroreUso('trova --posta: indica almeno una parola o un id');
@@ -1449,11 +1451,14 @@ export function runTrovaPosta(opts) {
   const dir = cartellaPosta();
   const file = join(cartellaIndice(), INDICE_POSTA_FILE);
   let rinnovo = null;
-  const motivo = motivoRinnovoPosta(file, dir);
+  // con le caselle escluse del file di configurazione (S5) l'indice si rifà sempre: costa meno di 0,1 s e
+  // un indice fatto con un altro elenco non deve valere
+  const escluse = statoConfig().posta.escluse;
+  const motivo = escluse ? 'caselle escluse dal file di configurazione' : motivoRinnovoPosta(file, dir);
   if (motivo && !opts.senzaRinnovo) {
     try {
       const t0 = Date.now();
-      const { voci } = costruisciIndicePosta(dir);
+      const { voci } = costruisciIndicePosta(dir, escluse ? { escluse } : undefined);
       scriviIndicePosta(voci);
       rinnovo = { motivo, messaggi: voci.length, ms: Date.now() - t0 };
     } catch (err) {
@@ -1539,7 +1544,7 @@ function main() {
     console.error(`--write non è ammesso con ${opts.cmd}: il comando non scrive mai`);
     return 2;
   }
-  if (!['impact', 'coverage', 'vivi', 'env', 'stato', 'indice', 'trova'].includes(opts.cmd) && !opts.paths.length) {
+  if (!['impact', 'coverage', 'vivi', 'env', 'stato', 'indice', 'trova', 'config'].includes(opts.cmd) && !opts.paths.length) {
     console.error('Indica almeno un doc o una cartella');
     return 2;
   }
@@ -1637,6 +1642,11 @@ function main() {
           : cortoToMarkdown(res, { argomenti, trovati: res.trovatiTutti, max: opts.max ?? undefined }));
     return 0;
   }
+  if (opts.cmd === 'config') {
+    const res = runConfig();
+    console.log(opts.format === 'json' ? jsonOut(res) : configToMarkdown(res));
+    return opts.fail && res.mancanti.length ? 1 : 0;
+  }
   if (opts.cmd === 'env') {
     const res = runEnv(opts);
     console.log(opts.format === 'json' ? jsonOut(res) : envToMarkdown(res));
@@ -1684,11 +1694,59 @@ const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === resolve(
 if (invokedDirectly) process.exitCode = avvia(process.argv.slice(2));
 
 /**
+ * mr config (piano spike W53): sola lettura. Per ogni chiave il valore usato e la fonte (variabile, file,
+ * default), i percorsi che mancano, le caselle possibili, lo stato della ricerca nella posta. Serve alla
+ * pagina di configurazione dell'harness, che scrive il file e poi rilegge questo.
+ */
+export function runConfig() {
+  const s = statoConfig();
+  const sessioni = s.valori['percorsi.sessioni'].valore;
+  const caselle = [...caselleValide(sessioni)].sort();
+  const mancanti = Object.entries(s.valori).filter(([k, v]) => k.startsWith('percorsi.') && !v.esiste).map(([k]) => k);
+  const casella = s.valori.casella.valore;
+  return {
+    tool: `mr ${MR_VERSION}`, command: 'config',
+    file: s.file, esplicito: s.esplicito, esiste: s.esiste,
+    valori: s.valori,
+    posta: {
+      ricerca: s.posta.accesa, motivo: s.posta.motivo, cartella: s.posta.cartella, escluse: s.posta.escluse, ultimo: s.posta.ultimo,
+      // con la ricerca spenta l'indice va nel Cestino: lo sposta l'harness, MR non scrive senza --write (S4)
+      indice: join(cartellaIndice(), INDICE_POSTA_FILE), indice_presente: existsSync(join(cartellaIndice(), INDICE_POSTA_FILE)),
+    },
+    casella_valida: casella ? caselle.includes(casella) : false,
+    caselle, mancanti, avvisi: s.avvisi,
+  };
+}
+
+function configToMarkdown(r) {
+  const righe = [`# mr config — ${r.tool}`, '', `File: ${r.file} (${r.esiste ? 'presente' : 'assente'}${r.esplicito ? ', da MR_CONFIG' : ''})`, '', '| chiave | valore | fonte |', '|---|---|---|'];
+  for (const [k, v] of Object.entries(r.valori)) righe.push(`| ${k} | ${v.valore ?? '—'}${v.esiste === false ? ' (manca)' : ''} | ${v.fonte}${v.fonte === 'variabile' ? ` (${v.variabile})` : ''} |`);
+  righe.push('', `Ricerca nella posta: ${r.posta.ricerca ? 'accesa' : 'spenta'} (${r.posta.motivo}).`);
+  if (!r.posta.ricerca && r.posta.indice_presente) righe.push(`Indice della posta ancora presente con la ricerca spenta: ${r.posta.indice} (va nel Cestino).`);
+  righe.push(`Casella: ${r.valori.casella.valore ? `${r.valori.casella.valore} (${r.casella_valida ? 'valida' : 'non in sessioni'})` : 'non impostata'}; caselle possibili: ${r.caselle.length}.`);
+  if (r.mancanti.length) righe.push(`Mancano: ${r.mancanti.join(', ')}.`);
+  for (const a of r.avvisi) righe.push(`Avviso: ${a}.`);
+  return righe.join('\n');
+}
+
+/**
  * 0.6-z55: il contratto della riga di comando (lib/contratto.mjs). Exit 2 per gli errori d'uso,
  * 3 per i guasti interni; --timeout fa girare il comando in un processo figlio e lo ferma; --max-righe
  * taglia l'uscita.
  */
 function avvia(argv) {
+  // configurazione (docs/configurazione.md): riempie le variabili MR_* che mancano, prima di tutto
+  try {
+    const cfg = applicaConfig();
+    for (const a of cfg.avvisi) console.error(`avviso: configurazione ${cfg.file}: ${a}`);
+  } catch (err) {
+    if (!eErroreUso(err)) throw err;
+    // l'hook dopo il commit non blocca mai il lavoro: impact --riga senza --json resta in silenzio con 0
+    const p = parseArgs(argv);
+    if (p.cmd === 'impact' && p.riga && p.format !== 'json') return 0;
+    console.error(`errore: ${err.message}`);
+    return 2;
+  }
   const pre = parseArgs(argv);
   const json = pre.format === 'json';
   const tool = `mr ${MR_VERSION}`;

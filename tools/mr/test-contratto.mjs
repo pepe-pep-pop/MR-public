@@ -56,7 +56,9 @@ const sessioni = join(tmp, 'sessioni.tsv');
 scrivi(sessioni, '# casella\tid\nalfa\tlocal_1\nbeta\tlocal_2\n');
 const uso = join(tmp, 'uso');
 
-const base = { ...process.env, MR_INDICE_DIR: dirIndice, MR_AGENTI_TSV: join(tmp, 'nessuno.tsv'), MR_REGISTRO_TSV: join(tmp, 'nessuno.tsv'), MR_POSTA_DIR: posta, MR_SESSIONI_TSV: sessioni, MR_LOG: '0' };
+// configurazione finta con la ricerca accesa sulla posta di prova (z57, docs/configurazione.md)
+writeFileSync(join(tmp, 'config.json'), JSON.stringify({ formato: 1, posta: { ricerca: true, escluse: [], storia: [{ si: true, data: '2026-12-29', cartella: posta }] } }));
+const base = { ...process.env, MR_CONFIG: join(tmp, 'config.json'), MR_INDICE_DIR: dirIndice, MR_AGENTI_TSV: join(tmp, 'nessuno.tsv'), MR_REGISTRO_TSV: join(tmp, 'nessuno.tsv'), MR_POSTA_DIR: posta, MR_SESSIONI_TSV: sessioni, MR_LOG: '0' };
 delete base.MR_PROVA_GUASTO;
 delete base.MR_PROVA_LENTO;
 const mr = (args, e = {}) => {

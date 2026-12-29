@@ -6,8 +6,9 @@
  * righe valide: null, e chi lo usa non stampa niente in più (uscita identica a prima).
  *
  * Usi:
- *   - `mr trova` e `mr impact` aggiungono una nota corta solo quando serve: repo non nostro
- *     (gestione diversa da «noi»), riga non confermata, repo fuori dal registro;
+ *   - `mr trova` e `mr impact` aggiungono una nota corta solo quando serve: repo di un collega
+ *     (gestione diversa da «noi») o fuori dal registro. Un repo nostro tace anche se la riga è da
+ *     confermare: chi unisce è comunque arch (0.6-z56, richiesta di arch del 29/12);
  *   - `mr stato` confronta il CLAUDE.md (o AGENTS.md) alla radice del repo con il registro, solo
  *     sui campi strutturati: chi unisce (anche con la frase fissa del merge dello standard di arch)
  *     e cosa pubblica il merge. Niente confronto a significato.
@@ -131,16 +132,15 @@ export function repoNelRegistro(percorso, registro) {
 // ---------------------------------------------------------------------------------------------
 // note corte
 
-const nostroConfermato = (r) => r.gestione.toLowerCase() === 'noi' && r.stato.toLowerCase() === 'confermato';
-const daConfermare = (r) => (r.stato.toLowerCase() === 'confermato' ? '' : `, ${pulito(r.stato, 20)}`);
+const nostro = (r) => r.gestione.toLowerCase() === 'noi';
 
 /** la nota per `mr trova` (dopo «· chi: …»), o null quando non serve */
 export function notaTrova(info) {
   if (!info) return null;
   if (!info.riga) return 'repo non nel registro: solo lettura e proposte';
   const r = info.riga;
-  if (nostroConfermato(r)) return null;
-  return `repo di ${pulito(r.proprietario, 30)}${daConfermare(r)}, unisce ${pulito(r.chi_unisce, CORTO) || '?'}`;
+  if (nostro(r)) return null;
+  return `repo di ${pulito(r.proprietario, 30)}, unisce ${pulito(r.chi_unisce, CORTO) || '?'}`;
 }
 
 /** la nota per `mr impact` (intestazione; tra parentesi in coda a --riga), o null quando non serve */
@@ -148,8 +148,8 @@ export function notaImpact(info) {
   if (!info) return null;
   if (!info.riga) return 'repo non nel registro: solo lettura e proposte';
   const r = info.riga;
-  if (nostroConfermato(r)) return null;
-  return `repo di ${pulito(r.proprietario, 30)}${daConfermare(r)}: proponi, non mergiare`;
+  if (nostro(r)) return null;
+  return `repo di ${pulito(r.proprietario, 30)}: proponi, non mergiare`;
 }
 
 // ---------------------------------------------------------------------------------------------

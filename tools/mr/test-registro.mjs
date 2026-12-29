@@ -40,7 +40,7 @@ const T = (...c) => c.join('\t');
 writeFileSync(REG, [
   T('repo', 'proprietario', 'gestione', 'chi_unisce', 'merge_pubblica', 'casella', 'standard', 'stato'),
   '# commento: non è una riga',
-  T('Contenitore/Ombrello', 'Ottavia', 'noi', 'arch, ok di Ottavia', 'no', 'ombrello', 'comune', 'da confermare'),
+  T('Contenitore/Ombrello', 'Remo', 'collega', 'Remo', 'no', 'ombrello', 'comune', 'da confermare'),
   T('acme/Nostro', 'Ottavia', 'noi', 'arch, ok di Ottavia', 'sì', 'nostro', 'comune', 'confermato'),
   T('acme/collega', 'Remo', 'collega', 'Remo; arch per le nostre PR', 'da verificare', 'collega', 'remo.md', 'confermato'),
   T('acme/dubbio', 'Ottavia', 'noi', 'arch, ok di Ottavia', 'no, serve il tag', 'dubbio', 'comune', 'da confermare'),
@@ -164,9 +164,9 @@ test('trova, repo di un collega: proprietario e chi unisce (2)', () => {
   const l = lineaDi(trova(['pepe', 'collega']).out, 'Pepe collega');
   assert(l.endsWith('· chi: prova · repo di Remo, unisce Remo; arch per le nostre PR'), `«${l}»`);
 });
-test('trova, repo nostro da confermare: lo dice (3)', () => {
+test('trova, repo nostro da confermare: nessuna nota (3, z56)', () => {
   const l = lineaDi(trova(['pepe', 'dubbio']).out, 'Pepe dubbio');
-  assert(l.endsWith('· repo di Ottavia, da confermare, unisce arch, ok di Ottavia'), `«${l}»`);
+  assert(/· chi: [^·]+$/.test(l), `«${l}»`);
 });
 test('trova, repo fuori dal registro (4)', () => {
   const l = lineaDi(trova(['pepe', 'fuori']).out, 'Pepe fuori');
@@ -186,7 +186,7 @@ test('trova, doc fuori da git o repo senza origin: nessuna nota, nessun crash (7
 });
 test('trova, repo annidato in un contenitore: vale il repo del doc (9)', () => {
   const r = trova(['origano']);
-  assert(lineaDi(r.out, 'Origano contenitore').endsWith('· repo di Ottavia, da confermare, unisce arch, ok di Ottavia'), r.out);
+  assert(lineaDi(r.out, 'Origano contenitore').endsWith('· repo di Remo, unisce Remo'), r.out);
   assert(!/repo di/.test(lineaDi(r.out, 'Origano nostro')), r.out);
 });
 test('trova, più repo: ognuno il suo proprietario, sempre 3 risultati in 5 righe (10)', () => {
@@ -196,7 +196,7 @@ test('trova, più repo: ognuno il suo proprietario, sempre 3 risultati in 5 righ
   assert(/altri 1: mr trova pepe --tutti/.test(r.out), r.out);
   const j = JSON.parse(trova(['pepe', '--json']).out);
   const per = Object.fromEntries([...j.risultati, ...(j.testo?.risultati || [])].map((v) => [v.titolo, v.registro || '']));
-  assert(per['Pepe nostro'] === '' && per['Pepe collega'].startsWith('repo di Remo') && per['Pepe fuori'].startsWith('repo non nel registro') && per['Pepe dubbio'].includes('da confermare'), JSON.stringify(per));
+  assert(per['Pepe nostro'] === '' && per['Pepe collega'].startsWith('repo di Remo') && per['Pepe fuori'].startsWith('repo non nel registro') && per['Pepe dubbio'] === '', JSON.stringify(per));
 });
 test('trova per id: la nota esce anche lì', () => {
   scrivi(R.collega, 'docs/percorso.md', `${DOC}\nVedi #4321.\n`);
@@ -214,8 +214,8 @@ test('impact --riga, repo di un collega: «proponi, non mergiare» (2)', () => {
   const r = riga('collega');
   assert(r.out.endsWith(`(mr impact ${sha.collega} per i dettagli) (repo di Remo: proponi, non mergiare).`), r.out);
 });
-test('impact --riga, nostro da confermare (3), fuori dal registro (4)', () => {
-  assert(riga('dubbio').out.endsWith('(repo di Ottavia, da confermare: proponi, non mergiare).'), riga('dubbio').out);
+test('impact --riga, nostro da confermare: nessuna nota (3, z56); fuori dal registro (4)', () => {
+  assert(riga('dubbio').out.endsWith('per i dettagli).') && !riga('dubbio').out.includes('non mergiare'), riga('dubbio').out);
   assert(riga('fuori').out.endsWith('(repo non nel registro: solo lettura e proposte).'), riga('fuori').out);
 });
 test('impact --riga, registro assente: identica a prima; senza origin: nessuna nota (5, 7)', () => {
@@ -261,7 +261,7 @@ test('stato, disaccordo su chi unisce e su cosa pubblica («da verificare» vale
 test('stato, la frase fissa in un repo da confermare con «sì» contro «no, serve il tag» (14)', () => {
   const g = statoJ('dubbio');
   assert(g.disaccordi.length === 1 && g.disaccordi[0].campo === 'cosa pubblica il merge' && g.disaccordi[0].dove === 'CLAUDE.md:5', JSON.stringify(g));
-  assert(g.nota === 'repo di Ottavia, da confermare: proponi, non mergiare', g.nota);
+  assert(g.nota === null, g.nota);
 });
 test('stato, AGENTS.md senza CLAUDE.md: si confronta l\'AGENTS.md (15)', () => {
   const g = statoJ('agenti');
@@ -311,9 +311,14 @@ test('campi: solo righe strutturate, niente confronto a significato', () => {
   const c = campiIstruzioni('Il merge lo fa arch di solito.\nChi unisce i dati: nessuno.\n**Chi unisce:** Remo\n> - Cosa pubblica il merge:\n>   - niente\n');
   assert(c.length === 2 && c[0].valore === 'Remo' && c[0].n === 3 && c[1].campo === 'cosa pubblica il merge', JSON.stringify(c));
 });
-test('note: nostro e confermato tace; gli altri parlano', () => {
+test('note: un repo nostro tace, anche da confermare; «proponi, non mergiare» solo sui repo dei colleghi (z56)', () => {
   const g = leggiRegistro(REG);
   assert(notaTrova({ riga: g.righe.get('acme/nostro') }) === null && notaImpact({ riga: g.righe.get('acme/nostro') }) === null, 'nostro');
+  const dubbio = [...g.righe.values()].find((r) => r.gestione === 'noi' && r.stato !== 'confermato');
+  assert(dubbio && notaTrova({ riga: dubbio }) === null && notaImpact({ riga: dubbio }) === null, 'nostro da confermare');
+  const collega = [...g.righe.values()].find((r) => r.gestione !== 'noi');
+  assert(notaImpact({ riga: collega }) === `repo di ${collega.proprietario}: proponi, non mergiare`, notaImpact({ riga: collega }));
+  assert(notaImpact({ riga: { ...collega, stato: 'da confermare' } }) === notaImpact({ riga: collega }), 'lo stato non allunga la nota');
   assert(notaTrova(null) === null && notaImpact(null) === null, 'senza info');
 });
 

@@ -275,8 +275,8 @@ Dal doc si risale alla radice git più vicina (un repo annidato vince sul conten
 `origin` allo slug (ssh, https, `.git` finale e maiuscole non contano) e dallo slug alla riga.
 
 - **`mr trova`** (corto, per id e `--json`, campo `registro`): dopo «· chi: …» aggiunge
-  «· repo di <proprietario>, unisce <chi unisce>», con «, da confermare» se la riga non è confermata,
-  oppure «· repo non nel registro: solo lettura e proposte». Niente per i repo nostri e confermati.
+  «· repo di <proprietario>, unisce <chi unisce>» per i repo dei colleghi, oppure «· repo non nel
+  registro: solo lettura e proposte». Niente per i repo nostri, anche con la riga da confermare (z56).
 - **`mr impact --riga`**: in coda alla riga, solo se la riga esce, «(repo di <proprietario>: proponi,
   non mergiare)» o «(repo non nel registro: solo lettura e proposte)»; la nota resta intera nel tetto di
   300 caratteri. `mr impact` la mette nell'intestazione («Registro dei repo: …») e in `registro` del JSON.
@@ -297,6 +297,16 @@ Dal doc si risale alla radice git più vicina (un repo annidato vince sul conten
 Registro assente, illeggibile o senza righe valide, doc fuori da git o repo senza `origin`: nessuna
 riga in più, nessun errore. Le righe con campi obbligatori vuoti (repo, proprietario, gestione, stato)
 si scartano. Il registro informa e non dà permessi: gli ok restano quelli di sempre.
+
+## config — il file di configurazione (0.6-z57)
+
+`~/.mr/config.json`, o il file di `MR_CONFIG`, al posto dei 6 percorsi fissi su `~/Documents/GL`. Schema, regole della posta e limiti: [`docs/configurazione.md`](../../docs/configurazione.md).
+
+- **MR lo legge e basta:** lo scrive l'harness. All'avvio riempie le variabili `MR_*` che mancano.
+- **Precedenza:** variabile, poi file, poi default. Senza file e senza `MR_CONFIG`, tutto come prima.
+- **Errori:** file rotto, formato diverso da 1 o tipo sbagliato → exit 2 su ogni comando, con il percorso. Una chiave sconosciuta dà un avviso su stderr.
+- **Ricerca nella posta:** accesa solo con il file di default, `posta.ricerca: true`, `posta.escluse` scritto e l'ultima voce di `posta.storia` che è un sì per la cartella della posta di adesso. Senza file è spenta. Un file da `MR_CONFIG` la accende solo su una posta di prova. Regole complete in `docs/configurazione.md`.
+- **`mr config [--json] [--fail]`:** in sola lettura, mostra il valore e la fonte di ogni chiave, i percorsi mancanti, le caselle possibili e lo stato della posta. `--fail` esce con 1 se manca un percorso.
 
 ## env — variabili lette dal codice contro gli elenchi (0.6-z9)
 

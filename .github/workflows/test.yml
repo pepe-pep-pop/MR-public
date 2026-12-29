@@ -53,6 +53,11 @@ jobs:
       - name: Test mr (claim check, scan, verify, remap)
         run: PATH="$PWD/.venv/bin:$PATH" npm test --prefix tools/mr
 
+      - name: Test del grafo
+        # tools/grafo non esce nella copia pubblica (pubblico/includi.txt): lì il passo si salta
+        if: hashFiles('tools/grafo/package.json') != ''
+        run: npm test --prefix tools/grafo
+
       - name: Test mr-kg
         run: .venv/bin/python -m unittest discover -s tools/mr-kg/tests -v
 

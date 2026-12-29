@@ -95,7 +95,8 @@ const conIud = (s) => /(^|[^a-z0-9])iud([^a-z0-9]|$)/i.test(String(s));
  * voci dell'indice della posta
  * @returns {{voci: object[], esclusi: Record<string, number>, caselle: number}}
  */
-export function costruisciIndicePosta(dir = cartellaPosta()) {
+export function costruisciIndicePosta(dir = cartellaPosta(), { escluse = DESTINATARIE_ESCLUSE } = {}) {
+  const fuori = new Set(escluse);
   const voci = [];
   const esclusi = {};
   const conta = (k, n = 1) => { if (n) esclusi[k] = (esclusi[k] || 0) + n; };
@@ -107,8 +108,8 @@ export function costruisciIndicePosta(dir = cartellaPosta()) {
     if (conIud(c.name)) { conta('iud'); continue; }
     const base = join(dir, c.name);
     const dentro = readdirSync(base, { withFileTypes: true });
-    if (DESTINATARIE_ESCLUSE.has(c.name)) {
-      for (const s of CARTELLE) { try { conta('casella di il maintainer (destinataria)', readdirSync(join(base, s)).length); } catch { /* manca */ } }
+    if (fuori.has(c.name)) {
+      for (const s of CARTELLE) { try { conta('casella esclusa (destinataria)', readdirSync(join(base, s)).length); } catch { /* manca */ } }
       continue;
     }
     caselle++;

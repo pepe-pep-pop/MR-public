@@ -67,7 +67,9 @@ execFileSync('git', ['-C', ws, '-c', 'user.name=t', '-c', 'user.email=t@example.
 const indiceWs = join(tmp, 'indice-ws.md');
 write(indiceWs, ['| slug | gruppo | path | note |', '|---|---|---|---|', `| \`arch\` | software | \`${ws}\` | — |`, ''].join('\n'));
 
-const env = { ...process.env, MR_POSTA_DIR: posta, MR_INDICE_DIR: dirIndice, MR_SESSIONI_TSV: sessioni, MR_USO_DIR: uso, MR_INDICE_ARCH: indiceWs, MR_AGENTI_TSV: join(tmp, 'nessuno.tsv'), MR_LOG: '0' };
+// configurazione con la ricerca accesa: i test non dipendono da un ~/.mr/config.json vero (docs/configurazione.md)
+write(join(tmp, 'config.json'), JSON.stringify({ formato: 1, posta: { ricerca: true, escluse: [G], storia: [{ si: true, data: '2026-12-29', cartella: posta }] } }));
+const env = { ...process.env, MR_CONFIG: join(tmp, 'config.json'), MR_POSTA_DIR: posta, MR_INDICE_DIR: dirIndice, MR_SESSIONI_TSV: sessioni, MR_USO_DIR: uso, MR_INDICE_ARCH: indiceWs, MR_AGENTI_TSV: join(tmp, 'nessuno.tsv'), MR_LOG: '0' };
 const mr = (args, e = {}) => {
   const r = spawnSync(process.execPath, [MR, ...args], { cwd: tmp, encoding: 'utf-8', env: { ...env, ...e } });
   return { code: r.status, out: (r.stdout || '').replace(/\n$/, ''), err: r.stderr || '' };
@@ -107,7 +109,7 @@ test('esclusioni: allegati, hof-archivio, sciolti, _diario, casella G destinatar
   assert(!voci.some((v) => v.casella === G), 'G destinataria');
   assert(voci.some((v) => v.mittente === G), 'i messaggi mandati da G restano');
   assert(!voci.some((v) => v.casella.startsWith('_')), '_diario');
-  for (const k of ['allegati/', 'hof-archivio/', 'file sciolti', 'cartelle _ (diario)', 'casella di il maintainer (destinataria)', 'iud', 'non .md']) assert(esclusi[k] >= 1, `${k}: ${JSON.stringify(esclusi)}`);
+  for (const k of ['allegati/', 'hof-archivio/', 'file sciolti', 'cartelle _ (diario)', 'casella esclusa (destinataria)', 'iud', 'non .md']) assert(esclusi[k] >= 1, `${k}: ${JSON.stringify(esclusi)}`);
   assert(esclusi['iud'] === 1, 'iud solo come parola, non in chiude/giudizio: ' + JSON.stringify(esclusi));
   assert(voci.length === 15, `voci: ${voci.length}`); // più «si-chiude-il-giudizio», che non è iud
   const r = tp(['melograno', '--json']);
