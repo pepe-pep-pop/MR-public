@@ -56,7 +56,16 @@ jobs:
       - name: Test del grafo
         # tools/grafo non esce nella copia pubblica (pubblico/includi.txt): lì il passo si salta
         if: hashFiles('tools/grafo/package.json') != ''
-        run: npm test --prefix tools/grafo
+        run: |
+          # senza il pacchetto di CodeGraph (solo macOS): le prove delle funzioni si saltano e lo dicono
+          npm ci --prefix tools/grafo --ignore-scripts --no-audit --no-fund --omit=optional
+          npm test --prefix tools/grafo
+
+      - name: Test dei messaggi
+        # tools/messaggi non esce nella copia pubblica, come tools/grafo: lì il passo si salta
+        # node:sqlite (il lucchetto) c'è da Node 22.13: su Node 20 il passo si salta
+        if: hashFiles('tools/messaggi/package.json') != '' && matrix.node != '20'
+        run: npm test --prefix tools/messaggi
 
       - name: Test mr-kg
         run: .venv/bin/python -m unittest discover -s tools/mr-kg/tests -v

@@ -22,7 +22,7 @@ import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { percorsoIUD } from './iud.mjs';
 
-export const COMANDI_USO = ['claims', 'scan', 'impact', 'verify', 'trova', 'trova-vuota', 'trova-posta', 'indice', 'vivi', 'env', 'stato', 'date', 'rivisto', 'remap', 'coverage', 'suggest-links', 'giro', 'validate', 'config'];
+export const COMANDI_USO = ['claims', 'scan', 'impact', 'verify', 'trova', 'trova-vuota', 'trova-posta', 'indice', 'vivi', 'env', 'stato', 'date', 'rivisto', 'remap', 'coverage', 'suggest-links', 'giro', 'validate', 'config', 'posta'];
 
 export function cartellaUso() {
   return process.env.MR_USO_DIR || join(homedir(), '.mr', 'uso');

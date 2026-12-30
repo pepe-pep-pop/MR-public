@@ -28,7 +28,7 @@
  * `scan` (0.6-p): in un doc con link contano solo i link; i claim restano nel report.
  */
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, realpathSync } from 'node:fs';
 import { resolve, relative, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -54,7 +54,7 @@ import { coverage } from './lib/coverage.mjs';
 import { livello, haRegola, nelGiro, SOGLIA_VIVI } from './lib/stato.mjs';
 import { parseIndice, defaultIndice, workspaceRepos } from './lib/indice.mjs';
 import { costruisciIndice, scriviIndice, cartellaIndice, leggiIndice, trova, cercaNelTesto, cercaId, parole, pulito, inOut, INDICE_FILE } from './lib/indicedoc.mjs';
-import { casellaChiamante, caselleValide, cartellaPosta, costruisciIndicePosta, scriviIndicePosta, leggiIndicePosta, motivoRinnovoPosta, cercaPosta, queryRifiutata, postaToMarkdown, INDICE_POSTA_FILE, MAX_POSTA, MAX_POSTA_TUTTI } from './lib/posta.mjs';
+import { casellaChiamante, caselleValide, cartellaPosta, costruisciIndicePosta, scriviIndicePosta, leggiIndicePosta, motivoRinnovoPosta, cercaPosta, queryRifiutata, postaToMarkdown, apriMessaggio, apriToMarkdown, AVVISO_APRI, INDICE_POSTA_FILE, MAX_POSTA, MAX_POSTA_TUTTI } from './lib/posta.mjs';
 import { leggiCaselle, casellaDi, idDellaQuery, cortoToMarkdown, idToMarkdown } from './lib/trovacorto.mjs';
 import { leggiRegistro, repoNelRegistro, radiceGit, notaTrova, notaImpact, confrontaIstruzioni } from './lib/registro.mjs';
 import { nomiLetti, nomiEsempi, nomiNeiDoc, confrontoEnv, loadEnvConfig, envFileEsterni } from './lib/env.mjs';
@@ -62,11 +62,11 @@ import { RemoteRepos, evaluateRemoteRef } from './lib/remote.mjs';
 import { proposeLinks, insertAnchors } from './lib/suggest.mjs';
 import { REDAZIONI_FILE, parseRedazioni, commitsDelFile, dateDaCommit, soloFrontmatterGit, dateImport, commitsDiTutti, dateDiTutti } from './lib/date.mjs';
 import { FORMATO, ErroreUso, eErroreUso, jsonOut, limitaUscita, uscitaTimeout, uscitaGuasto, MAX_TIMEOUT_MS } from './lib/contratto.mjs';
-import { applicaConfig, statoConfig, controllaPostaAccesa } from './lib/config.mjs';
+import { applicaConfig, applicaPacchetto, statoConfig, controllaPostaAccesa, PACCHETTO_FILE } from './lib/config.mjs';
 import { toJson, toMarkdown, scanToMarkdown, summarizeRefs, impactToMarkdown, ancoraToccata, NON_BLOCCA, recordMostrabile } from './lib/report.mjs';
 
-export const MR_VERSION = '0.6.0-z57';
-const COMMANDS = ['claims', 'scan', 'impact', 'verify', 'suggest-links', 'remap', 'coverage', 'rivisto', 'date', 'vivi', 'env', 'stato', 'indice', 'trova', 'config'];
+export const MR_VERSION = '0.6.0-z63';
+const COMMANDS = ['claims', 'scan', 'impact', 'verify', 'suggest-links', 'remap', 'coverage', 'rivisto', 'date', 'vivi', 'env', 'stato', 'indice', 'trova', 'config', 'posta'];
 const WRITERS = new Set(['verify', 'suggest-links', 'remap', 'rivisto', 'indice']);
 
 const HELP = `
@@ -1450,6 +1450,10 @@ export function runTrovaPosta(opts) {
   if (no) throw new ErroreUso(`trova --posta: ricerca rifiutata, ${no}. Cerca per parole o per id.`);
   const dir = cartellaPosta();
   const file = join(cartellaIndice(), INDICE_POSTA_FILE);
+  // D1: «solo i miei» lo mette l'harness; dei messaggi altrui nessuna riga e nessun conteggio. W3: assente,
+  // vuota o 0 è spenta; qualunque altro valore la accende, così un valore scritto male chiude invece di aprire
+  const v = process.env.MR_POSTA_SOLO_MIEI;
+  const soloMiei = !(v === undefined || v === '' || v === '0');
   let rinnovo = null;
   // con le caselle escluse del file di configurazione (S5) l'indice si rifà sempre: costa meno di 0,1 s e
   // un indice fatto con un altro elenco non deve valere
@@ -1466,15 +1470,34 @@ export function runTrovaPosta(opts) {
     }
   }
   if (!existsSync(file)) throw indiceMancante('della posta', file, rinnovo, { senzaRinnovo: opts.senzaRinnovo });
-  const voci = leggiIndicePosta(file);
-  const r = cercaPosta(voci, q, { casella, dir });
+  const tutte = leggiIndicePosta(file);
+  // W2: con «solo i miei» anche i conteggi (indice e rinnovo) sono solo dei propri
+  const voci = soloMiei ? tutte.filter((x) => x.casella === casella || x.mittente === casella) : tutte;
+  // minore di special sulla z59: il motivo del rinnovo («posta nuova o spostata») riguarda anche gli altri
+  if (soloMiei && rinnovo && !rinnovo.errore) rinnovo = { messaggi: voci.length, ms: rinnovo.ms };
+  const r = cercaPosta(voci, q, { casella, dir, soloMiei });
   return {
-    tool: `mr ${MR_VERSION}`, command: 'trova', posta: true, casella,
+    tool: `mr ${MR_VERSION}`, command: 'trova', posta: true, casella, ...(soloMiei ? { solo_miei: true } : {}),
     indice_del: oraLocale(statSync(file).mtime), messaggi_indice: voci.length, rinnovo,
     parole: r.parole, per_id: r.per_id, totale: r.totale, propri: r.propri,
     risultati: r.risultati.slice(0, opts.tutti ? MAX_POSTA_TUTTI : MAX_POSTA).map((t) => (t.proprio
       ? { casella: t.casella, mittente: t.mittente, data: t.data, ora: t.ora.slice(0, 5), hash: t.hash, proprio: true, riga: t.riga }
       : { casella: t.casella, mittente: t.mittente, data: t.data, ora: t.ora.slice(0, 5), hash: t.hash, proprio: false, chiedi_a: t.casella })),
+  };
+}
+
+/** mr posta apri <id> (0.6-z59): un messaggio ricevuto dalla casella della sessione, dichiarato come dato */
+export function runPostaApri(opts) {
+  if (opts.paths[0] !== 'apri' || opts.paths.length !== 2) throw new ErroreUso('uso: mr posta apri <id> (l\'id di 4 o 16 caratteri che dà trova --posta)');
+  controllaPostaAccesa();
+  const casella = casellaChiamante();
+  const escluse = statoConfig().posta.escluse;
+  const m = apriMessaggio(opts.paths[1], { casella, dir: cartellaPosta(), ...(escluse ? { escluse } : {}) });
+  return {
+    tool: `mr ${MR_VERSION}`, command: 'posta apri', casella,
+    avviso: AVVISO_APRI, dati_di_altri: true,
+    messaggio: { mittente: m.mittente, data: m.data, ora: m.ora.slice(0, 5), id: m.id, cartella: m.cartella },
+    testo: m.testo,
   };
 }
 
@@ -1642,6 +1665,11 @@ function main() {
           : cortoToMarkdown(res, { argomenti, trovati: res.trovatiTutti, max: opts.max ?? undefined }));
     return 0;
   }
+  if (opts.cmd === 'posta') {
+    const res = runPostaApri(opts);
+    console.log(opts.format === 'json' ? jsonOut(res) : apriToMarkdown({ ...res.messaggio, casella: res.casella, ora: res.messaggio.ora, testo: res.testo }));
+    return 0;
+  }
   if (opts.cmd === 'config') {
     const res = runConfig();
     console.log(opts.format === 'json' ? jsonOut(res) : configToMarkdown(res));
@@ -1690,7 +1718,9 @@ function main() {
   return opts.fail && items.some((i) => !i.historical && ancoraToccata(i)) ? 1 : 0;
 }
 
-const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+// N2 di special (29/12): confronto sui percorsi veri, così mr parte anche lanciato attraverso un collegamento
+const percorsoVero = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const invokedDirectly = process.argv[1] && percorsoVero(process.argv[1]) === percorsoVero(fileURLToPath(import.meta.url));
 if (invokedDirectly) process.exitCode = avvia(process.argv.slice(2));
 
 /**
@@ -1706,10 +1736,10 @@ export function runConfig() {
   const casella = s.valori.casella.valore;
   return {
     tool: `mr ${MR_VERSION}`, command: 'config',
-    file: s.file, esplicito: s.esplicito, esiste: s.esiste,
+    file: s.file, esplicito: s.esplicito, esiste: s.esiste, pacchetto: s.pacchetto ? PACCHETTO_FILE : null,
     valori: s.valori,
     posta: {
-      ricerca: s.posta.accesa, motivo: s.posta.motivo, cartella: s.posta.cartella, escluse: s.posta.escluse, ultimo: s.posta.ultimo,
+      ricerca: s.posta.accesa, motivo: s.posta.motivo, cartella: s.posta.cartella, escluse: s.posta.escluse, escluse_ignote: s.posta.escluse_ignote, ultimo: s.posta.ultimo,
       // con la ricerca spenta l'indice va nel Cestino: lo sposta l'harness, MR non scrive senza --write (S4)
       indice: join(cartellaIndice(), INDICE_POSTA_FILE), indice_presente: existsSync(join(cartellaIndice(), INDICE_POSTA_FILE)),
     },
@@ -1719,11 +1749,12 @@ export function runConfig() {
 }
 
 function configToMarkdown(r) {
-  const righe = [`# mr config — ${r.tool}`, '', `File: ${r.file} (${r.esiste ? 'presente' : 'assente'}${r.esplicito ? ', da MR_CONFIG' : ''})`, '', '| chiave | valore | fonte |', '|---|---|---|'];
+  const righe = [`# mr config — ${r.tool}`, '', `File: ${r.file} (${r.esiste ? 'presente' : 'assente'}${r.esplicito ? ', da MR_CONFIG' : ''}${r.pacchetto ? `, fissato da ${r.pacchetto}` : ''})`, '', '| chiave | valore | fonte |', '|---|---|---|'];
   for (const [k, v] of Object.entries(r.valori)) righe.push(`| ${k} | ${v.valore ?? '—'}${v.esiste === false ? ' (manca)' : ''} | ${v.fonte}${v.fonte === 'variabile' ? ` (${v.variabile})` : ''} |`);
-  righe.push('', `Ricerca nella posta: ${r.posta.ricerca ? 'accesa' : 'spenta'} (${r.posta.motivo}).`);
+  righe.push('', `Ricerca nei messaggi degli agenti: ${r.posta.ricerca ? 'accesa' : 'spenta'} (${r.posta.motivo}).`);
+  if (r.posta.escluse_ignote.length) righe.push(`Avviso: in posta.escluse ${r.posta.escluse_ignote.join(', ')} non è una casella della posta: non esclude niente.`);
   if (!r.posta.ricerca && r.posta.indice_presente) righe.push(`Indice della posta ancora presente con la ricerca spenta: ${r.posta.indice} (va nel Cestino).`);
-  righe.push(`Casella: ${r.valori.casella.valore ? `${r.valori.casella.valore} (${r.casella_valida ? 'valida' : 'non in sessioni'})` : 'non impostata'}; caselle possibili: ${r.caselle.length}.`);
+  righe.push(`Casella di questa sessione (MR_CASELLA): ${r.valori.casella.valore ? `${r.valori.casella.valore} (${r.casella_valida ? 'valida' : 'non in sessioni'})` : 'non impostata'}; caselle possibili: ${r.caselle.length}.`);
   if (r.mancanti.length) righe.push(`Mancano: ${r.mancanti.join(', ')}.`);
   for (const a of r.avvisi) righe.push(`Avviso: ${a}.`);
   return righe.join('\n');
@@ -1737,6 +1768,8 @@ function configToMarkdown(r) {
 function avvia(argv) {
   // configurazione (docs/configurazione.md): riempie le variabili MR_* che mancano, prima di tutto
   try {
+    // 0.6-z60: nella copia di un'app, pacchetto.json fissa i percorsi e toglie le altre MR_*, prima di tutto
+    applicaPacchetto();
     const cfg = applicaConfig();
     for (const a of cfg.avvisi) console.error(`avviso: configurazione ${cfg.file}: ${a}`);
   } catch (err) {

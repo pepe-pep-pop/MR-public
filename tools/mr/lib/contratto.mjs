@@ -1,8 +1,8 @@
 /**
  * contratto.mjs — il contratto della riga di comando con chi chiama MR da programma (0.6-z55).
  *
- * Fonte: il punto di contatto tra MR e l'harness degli agenti (bozza di mr del 27/12, corretta da code-code e
- * mr-spike) e piano 0.7.1, passo 2, approvato da il maintainer il 27/12.
+ * Fonte: il punto di contatto tra MR e l'harness degli agenti (bozza di mr del 27/12, corretta da app-agenti e
+ * agente-ricerca) e piano 0.7.1, passo 2, approvato da il maintainer il 27/12.
  *
  * - Ogni uscita `--json` ha in testa `formato`: il numero di versione del contratto. Un cambio
  *   incompatibile lo alza e si annuncia nelle note di rilascio.

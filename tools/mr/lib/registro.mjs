@@ -25,7 +25,7 @@ import { percorsoIUD } from './iud.mjs';
 import { pulito } from './indicedoc.mjs';
 
 /** posizione abituale del registro di arch; MR_REGISTRO_TSV per i test */
-export const REGISTRO_TSV = join(homedir(), 'Documents', 'GL', '_code', '_arch', '_protocolli', 'collaborazione', 'registro-repo.tsv');
+export const REGISTRO_TSV = join(homedir(), 'lavoro', '_code', '_arch', '_protocolli', 'collaborazione', 'registro-repo.tsv');
 export const COLONNE_REGISTRO = ['repo', 'proprietario', 'gestione', 'chi_unisce', 'merge_pubblica', 'casella', 'standard', 'stato'];
 // senza queste una riga non dice niente di utile: si scarta (e si conta)
 const OBBLIGATORIE = ['repo', 'proprietario', 'gestione', 'stato'];

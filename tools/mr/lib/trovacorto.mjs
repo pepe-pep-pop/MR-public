@@ -15,8 +15,8 @@ import { pulito, inOut, idNelTesto, idNellaRiga } from './indicedoc.mjs';
 export { idNelTesto, idNellaRiga };
 
 /** registro delle caselle di arch: cartella <TAB> caselle (separate da virgola) */
-export const AGENTI_TSV = join(homedir(), 'Documents', 'GL', '_code', '_arch', 'tool', 'posta', 'agenti.tsv');
-const RADICE_GL = join(homedir(), 'Documents', 'GL');
+export const AGENTI_TSV = join(homedir(), 'lavoro', '_code', '_arch', 'tool', 'posta', 'agenti.tsv');
+const RADICE_GL = join(homedir(), 'lavoro');
 
 export const MAX_CORTO = 3;
 export const MAX_ID = 5;
@@ -51,19 +51,19 @@ export function casellaDi(v, caselle) {
     if (!meglio || c.cartella.length > meglio.cartella.length) meglio = c;
   }
   const owner = pulito(v.owner, 40);
-  // la radice di GL (~/Documents/GL) è assegnata a una casella sola in agenti.tsv, ma contiene doc di tutti:
+  // la radice di GL (~/lavoro) è assegnata a una casella sola in agenti.tsv, ma contiene doc di tutti:
   // lì l'owner dichiarato nel frontmatter vale più del prefisso (MR_GL_ROOT per i test)
   if (meglio && meglio.cartella === GL_ROOT() && owner) return owner;
-  // cartella condivisa da più caselle (app-web, _arch, MR con mr-spike): se l'owner è una di quelle, vale l'owner
+  // cartella condivisa da più caselle (app-web, _arch, MR con agente-ricerca): se l'owner è una di quelle, vale l'owner
   if (meglio && owner && (meglio.tutte || []).includes(owner)) return owner;
   return meglio ? meglio.casella : owner || '?';
 }
 
 function GL_ROOT() {
-  return (process.env.MR_GL_ROOT || join(homedir(), 'Documents', 'GL')).replace(/\/+$/, '');
+  return (process.env.MR_GL_ROOT || join(homedir(), 'lavoro')).replace(/\/+$/, '');
 }
 
-/** percorso relativo a ~/Documents/GL, altrimenti al repo (repo/percorso) */
+/** percorso relativo a ~/lavoro, altrimenti al repo (repo/percorso) */
 export function percorsoBreve(v) {
   if (v.percorso.startsWith(RADICE_GL + '/')) return v.percorso.slice(RADICE_GL.length + 1);
   const i = v.repo ? v.percorso.lastIndexOf(`/${v.repo}/`) : -1;

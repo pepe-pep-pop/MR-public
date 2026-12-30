@@ -14,7 +14,7 @@ import { percorsoIUD } from './iud.mjs';
 const MR_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 /** posizione abituale dell'indice di arch sul Mac di il maintainer (0.6-z18) */
-export const INDICE_GL = join(homedir(), 'Documents', 'GL', '_code', '_arch', 'segnalazioni', 'indice.md');
+export const INDICE_GL = join(homedir(), 'lavoro', '_code', '_arch', 'segnalazioni', 'indice.md');
 
 /**
  * Indice di default. Da un worktree della release (`git worktree add --detach <dir> v0.6.0-x`)

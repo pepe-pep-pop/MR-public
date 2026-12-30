@@ -300,12 +300,21 @@ si scartano. Il registro informa e non dà permessi: gli ok restano quelli di se
 
 ## config — il file di configurazione (0.6-z57)
 
-`~/.mr/config.json`, o il file di `MR_CONFIG`, al posto dei 6 percorsi fissi su `~/Documents/GL`. Schema, regole della posta e limiti: [`docs/configurazione.md`](../../docs/configurazione.md).
+`~/.mr/config.json`, o il file di `MR_CONFIG`, al posto dei 6 percorsi fissi su `~/lavoro`. Schema, regole della posta e limiti: [`docs/configurazione.md`](../../docs/configurazione.md).
 
 - **MR lo legge e basta:** lo scrive l'harness. All'avvio riempie le variabili `MR_*` che mancano.
 - **Precedenza:** variabile, poi file, poi default. Senza file e senza `MR_CONFIG`, tutto come prima.
 - **Errori:** file rotto, formato diverso da 1 o tipo sbagliato → exit 2 su ogni comando, con il percorso. Una chiave sconosciuta dà un avviso su stderr.
-- **Ricerca nella posta:** accesa solo con il file di default, `posta.ricerca: true`, `posta.escluse` scritto e l'ultima voce di `posta.storia` che è un sì per la cartella della posta di adesso. Senza file è spenta. Un file da `MR_CONFIG` la accende solo su una posta di prova. Regole complete in `docs/configurazione.md`.
+- **Copia di MR dentro un'app (`pacchetto.json`, z60):** fissa configurazione, indice e log; ignora ogni `MR_*` tranne casella, «solo i miei» e `MR_PACCHETTO`; configurazione e radice obbligatorie, radice e posta mai di GL; la posta dell'app deve avere `.mr-posta-app`. Regole in `docs/configurazione.md`.
+- **La casella è di ogni sessione:** viene solo da `MR_CASELLA`; la chiave `casella` del file si ignora (z58).
+- **Aprire un messaggio (`posta apri <id>`, z59):** solo i messaggi ricevuti dalla casella della sessione, nelle sue cartelle `nuovi/` e `letti/`; mai quelli mandati, che stanno nelle cartelle di altri. Le condizioni sono le stesse della ricerca: casella, sì registrato, caselle escluse.
+  - **Risposta:** sempre la stessa per un id malformato, inesistente, di altri o escluso, così non si capisce se il messaggio c'è.
+  - **Limiti:** al massimo 64 KB; niente collegamenti; il testo è senza caratteri di controllo e di formato.
+  - **Uscita:** in testa l'avviso che è un testo scritto da altri; ogni riga del messaggio comincia con `│ `. In `--json` ci sono i campi `avviso`, `dati_di_altri: true` e `testo` a parte.
+  - **Sola lettura:** non sposta il messaggio in `letti/`.
+- **«Solo i miei» (`MR_POSTA_SOLO_MIEI`, z59):** lo mette l'harness. È spento solo se la variabile è assente, vuota o `0`. `trova --posta` non legge né conta i messaggi altrui, nemmeno nei conteggi dell'indice.
+- **Identificativi (z59):** 4 caratteri esadecimali per la posta di GL, 16 caratteri casuali per i messaggi dell'harness.
+- **Ricerca nei messaggi degli agenti (`trova --posta`):** accesa solo con il file di default, `posta.ricerca: true`, `posta.escluse` scritto e l'ultima voce di `posta.storia` che è un sì per la cartella della posta di adesso. Senza file è spenta. Un file da `MR_CONFIG` la accende solo su una posta di prova. Regole complete in `docs/configurazione.md`.
 - **`mr config [--json] [--fail]`:** in sola lettura, mostra il valore e la fonte di ogni chiave, i percorsi mancanti, le caselle possibili e lo stato della posta. `--fail` esce con 1 se manca un percorso.
 
 ## env — variabili lette dal codice contro gli elenchi (0.6-z9)
@@ -381,7 +390,7 @@ lavora, non solo per chi mantiene i doc.
     `--senza-indice` no.
 - **Output corto** (0.6-z48): di default `trova` stampa al massimo 3 doc in 5 righe, senza intestazione:
   `1. <titolo> — <percorso> (<type>, <vivo|storico>) · chi: <casella>`, poi `altri N: mr trova … --tutti`.
-  Il percorso è relativo a `~/Documents/GL`, fuori da GL al repo. Prima i doc per titolo, poi quelli dal
+  Il percorso è relativo a `~/lavoro`, fuori da GL al repo. Prima i doc per titolo, poi quelli dal
   testo (`path:riga`); il testo va prima negli stessi casi del formato lungo (frase, o nessun doc con
   tutte le parole). Se nessuno dei tre ha tutte le parole, una riga lo dice. **`--tutti`** dà il formato
   lungo descritto sotto. `--json` è invariato, con `casella` in ogni risultato.
@@ -395,11 +404,11 @@ lavora, non solo per chi mantiene i doc.
   versioni (`z47`, `v0.6`), `utf8`, `sha256`, anni e nomi come `hof-mr-1` non sono id. Dalla 0.6-z51
   `repo#123` trova anche `#123`, `PR 123` o `repo #123` in un doc o messaggio che nomina il repo (parola
   intera); `#123` da solo resta com'era. **Attenzione:** così può uscire un risultato di troppo. Per esempio
-  «code-code #209 mergiata. Ora tocca a app-web.» risponde anche a `app-web#209`, e con nomi corti e frequenti
+  «app-agenti #209 mergiata. Ora tocca a app-web.» risponde anche a `app-web#209`, e con nomi corti e frequenti
   (`MR`) capita più spesso. L'accoppiata repo e numero va controllata nel testo del doc (nota di special, 27/12). `--parole` cerca
   tutto come parole. La posta non è nell'indice dei doc: si cerca con `--posta` (sotto), e il messaggio di «nessun doc» lo ricorda. Con
   `--json` i risultati stanno in `testo.risultati` (`per_id` elenca gli id).
-- **Posta** (0.6-z50, `trova --posta`): la posta degli agenti (`~/Documents/GL/_posta`, `MR_POSTA_DIR` per i test),
+- **Posta** (0.6-z50, `trova --posta`): la posta degli agenti (`~/lavoro/_posta`, `MR_POSTA_DIR` per i test),
   solo su richiesta, mai mescolata ai doc. Regole decise da il maintainer con la revisione privacy di special:
   - **Casella obbligatoria:** `MR_CASELLA` deve essere una casella di `_arch/tool/posta/sessioni.tsv` (prima
     colonna, `MR_SESSIONI_TSV` per i test); altrimenti errore ed exit 2. Il ripiego sul nome del repo del log d'uso
@@ -413,7 +422,9 @@ lavora, non solo per chi mantiene i doc.
     cartella `nuovi`/`letti` è cambiata dopo, senza il limite dei 10 minuti dei doc (si rifà in meno di 0,1 s); `--senza-rinnovo` lo evita.
   - **Fuori:** `allegati/`, `hof-archivio/`, i file fuori da `nuovi/` e `letti/`, ciò che non è `.md`, `_diario`
     (e ogni cartella che inizia con `_`), la casella di il maintainer come destinataria (i messaggi che manda restano) e
-    i nomi con «iud».
+    i nomi con «iud». Nella posta dell'app (z62: segno `.mr-posta-app` come file normale, fuori da GL) i nomi dei
+    file e dei mittenti con «iud» invece entrano, perché vengono dall'oggetto e IUD è anche un termine medico; le
+    caselle e i percorsi con «iud» restano fuori.
   - **Query:** tutte le parole nello stesso messaggio (minuscole, senza accenti); gli id come in z48, alla lettera.
     Una query con email, telefono, codice fiscale, IBAN o forma di segreto si rifiuta con exit 2, anche scritta a
     gruppi (controllo anche senza spazi, punti e trattini). Nessun limite sui nomi di persona (il maintainer).

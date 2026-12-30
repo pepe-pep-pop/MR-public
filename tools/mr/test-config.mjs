@@ -9,7 +9,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,7 +42,8 @@ const indice = join(tmp, 'indice');
 const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MR_')));
 const conf = (nome, dati) => { const f = join(tmp, nome); write(f, typeof dati === 'string' ? dati : JSON.stringify(dati)); return f; };
 function mr(args, e = {}) {
-  const r = spawnSync(process.execPath, [MR, ...args], { cwd: tmp, encoding: 'utf-8', env: { ...base, MR_USO_DIR: uso, MR_INDICE_DIR: indice, MR_LOG: '0', ...e } });
+  // ogni prova è una sessione con la sua casella (alfa, salvo dove si dice): la casella non viene mai dal file
+  const r = spawnSync(process.execPath, [MR, ...args], { cwd: tmp, encoding: 'utf-8', env: { ...base, MR_CASELLA: 'alfa', MR_USO_DIR: uso, MR_INDICE_DIR: indice, MR_LOG: '0', ...e } });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 const cfgJson = (e) => { const r = mr(['config', '--json'], e); assert(r.code === 0, `exit ${r.code} ${r.err}`); return JSON.parse(r.out); };
@@ -50,7 +51,7 @@ const cfgJson = (e) => { const r = mr(['config', '--json'], e); assert(r.code ==
 write(join(radice, '_posta/esclusa/nuovi/20261202-090000_beta_privato-b2c3.md'), '# Privato\n\nil melograno per la casella esclusa\n');
 const POSTA = join(radice, '_posta');
 const si = (cartella = POSTA) => ({ si: true, data: '2026-12-29T10:00:00+01:00', cartella });
-const accesa = (extra = {}) => ({ formato: 1, casella: 'alfa', radice, posta: { ricerca: true, escluse: ['esclusa'], storia: [si()], ...extra } });
+const accesa = (extra = {}) => ({ formato: 1, radice, posta: { ricerca: true, escluse: ['esclusa'], storia: [si()], ...extra } });
 const FILE = conf('config.json', accesa());
 
 test('config --json: contratto z55; con il file la radice decide i 6 percorsi, fonte «file»', () => {
@@ -90,7 +91,7 @@ test('trova --posta spenta (exit 2, niente indice), con il motivo: S3, S5, ricer
   for (const [nome, dati, re] of casi) {
     const ind = join(tmp, `indice-${nome}`);
     const r = mr(['trova', '--posta', 'melograno'], { MR_CONFIG: conf(nome, dati), MR_INDICE_DIR: ind });
-    assert(r.code === 2 && /ricerca nella posta spenta/.test(r.err) && re.test(r.err) && !r.out.includes('melograno') && !existsSync(join(ind, 'INDICE_POSTA.tsv')), `${nome}: exit ${r.code} ${r.err}`);
+    assert(r.code === 2 && /ricerca nei messaggi degli agenti spenta/.test(r.err) && re.test(r.err) && !r.out.includes('melograno') && !existsSync(join(ind, 'INDICE_POSTA.tsv')), `${nome}: exit ${r.code} ${r.err}`);
   }
 });
 test('S3: il sì vale per la cartella vera, dopo i collegamenti; MR_POSTA_DIR verso un\'altra cartella lo spegne', () => {
@@ -108,14 +109,50 @@ test('S2: un file da MR_CONFIG non accende la ricerca su una posta fuori dalla c
   const r = mr(['trova', '--posta', 'melograno'], { MR_CONFIG: conf('c-vera.json', accesa({ storia: [si(vera)] })), MR_POSTA_DIR: vera });
   assert(r.code === 2 && /non accende la ricerca sulla posta vera/.test(r.err), `exit ${r.code} ${r.err}`);
 });
-test('T2: un no nel file della persona vince su MR_CONFIG, anche su una posta di prova', () => {
-  const casa = join(tmp, 'casa-t2');
-  write(join(casa, '.mr/config.json'), JSON.stringify(accesa({ ricerca: false })));
-  const r = mr(['trova', '--posta', 'melograno'], { HOME: casa, MR_CONFIG: FILE });
-  assert(r.code === 2 && /c'è un no: MR_CONFIG non lo supera/.test(r.err), `exit ${r.code} ${r.err}`);
-  write(join(casa, '.mr/config.json'), JSON.stringify(accesa({ storia: [si(), { si: false, data: '2026-12-30', cartella: POSTA }] })));
-  const b = mr(['trova', '--posta', 'melograno'], { HOME: casa, MR_CONFIG: FILE });
-  assert(b.code === 2 && /c'è un no/.test(b.err), `ultimo no: exit ${b.code} ${b.err}`);
+test('S2 e T2: con TMPDIR sulla home, o HOME finta, MR_CONFIG non accende la posta vera (sulla posta vera vale solo il file della persona)', () => {
+  const casa = userInfo().homedir;
+  const vera = join(casa, 'percorso-che-non-esiste-mr-test', '_posta');
+  const r = mr(['trova', '--posta', 'melograno'], { MR_CONFIG: conf('c-home.json', accesa({ storia: [si(vera)] })), MR_POSTA_DIR: vera, TMPDIR: casa });
+  assert(r.code === 2 && /non accende la ricerca sulla posta vera/.test(r.err), `TMPDIR: exit ${r.code} ${r.err}`);
+  const finta = join(tmp, 'casa-finta');
+  write(join(finta, '.mr/config.json'), JSON.stringify(accesa()));
+  const c = cfgJson({ HOME: finta });
+  assert(c.file === join(casa, '.mr', 'config.json'), `HOME finta non porta un altro file: ${c.file}`);
+});
+test('la casella è della sessione: due sessioni leggono ognuna i testi suoi; senza MR_CASELLA nessun testo; «casella» nel file si ignora', () => {
+  write(join(radice, '_code/_arch/tool/posta/sessioni.tsv'), '# casella\tid\nalfa\tlocal_1\nbeta\tlocal_2\n');
+  write(join(POSTA, 'beta/nuovi/20261203-090000_alfa_per-beta-c4d5.md'), '# Per beta\n\nil melograno di beta\n');
+  write(join(POSTA, 'alfa/letti/20261204-090000_gamma_per-alfa-e6f7.md'), '# Da gamma\n\nil melograno da gamma\n');
+  const f = conf('c-casella.json', { ...accesa(), casella: 'alfa' });
+  const per = (c) => { const r = mr(['trova', '--posta', 'melograno', '--json'], { MR_CONFIG: f, MR_CASELLA: c }); assert(r.code === 0, `${c}: exit ${r.code} ${r.err}`); return JSON.parse(r.out); };
+  const a = per('alfa');
+  const b = per('beta');
+  assert(a.casella === 'alfa' && b.casella === 'beta', `${a.casella} ${b.casella}`);
+  // propri = ricevuti o mandati dalla sessione. Il messaggio di gamma ad alfa è di alfa, non di beta
+  const propri = (x) => x.risultati.filter((t) => t.proprio).map((t) => `${t.casella}←${t.mittente}`).sort().join();
+  assert(propri(a) === 'alfa←beta,alfa←gamma,beta←alfa' && propri(b) === 'alfa←beta,beta←alfa', `${propri(a)} | ${propri(b)}`);
+  const altruiB = b.risultati.filter((t) => !t.proprio);
+  assert(altruiB.length === 1 && altruiB[0].mittente === 'gamma' && altruiB[0].riga === undefined && altruiB[0].chiedi_a === 'alfa', JSON.stringify(altruiB));
+  const n = mr(['trova', '--posta', 'melograno', '--json'], { MR_CONFIG: f, MR_CASELLA: '' });
+  assert(n.code === 2 && /serve MR_CASELLA/.test(n.err) && n.out.indexOf('riga') === -1, `senza casella: exit ${n.code} ${n.err}`);
+  const c = mr(['config', '--json'], { MR_CONFIG: f, MR_CASELLA: '' });
+  assert(/«casella» si ignora/.test(c.err) && JSON.parse(c.out).valori.casella.valore === null, c.err);
+  rmSync(join(POSTA, 'beta'), { recursive: true, force: true });
+  rmSync(join(POSTA, 'alfa/letti'), { recursive: true, force: true });
+});
+test('N2: mr lanciato attraverso un collegamento risponde (prima usciva con 0 senza fare niente)', () => {
+  const l = join(tmp, 'mr-link.mjs');
+  symlinkSync(MR, l);
+  const r = spawnSync(process.execPath, [l, 'config', '--json'], { cwd: tmp, encoding: 'utf-8', env: { ...base, MR_LOG: '0', MR_CONFIG: FILE } });
+  assert(r.status === 0 && JSON.parse(r.stdout).formato === 1, `exit ${r.status} «${r.stdout.slice(0, 80)}»`);
+});
+test('escluse senza maiuscole; un nome che non è una casella della posta dà un avviso in mr config', () => {
+  const f = conf('c-maiuscole.json', accesa({ escluse: ['ESCLUSA', 'refuso'] }));
+  const r = mr(['trova', '--posta', 'melograno', '--json'], { MR_CONFIG: f, MR_INDICE_DIR: join(tmp, 'ind-maiuscole') });
+  assert(r.code === 0 && JSON.parse(r.out).risultati.every((t) => t.casella !== 'esclusa'), `exit ${r.code} ${r.out.slice(0, 200)}`);
+  const c = cfgJson({ MR_CONFIG: f });
+  assert(c.posta.escluse.join() === 'esclusa,refuso' && c.posta.escluse_ignote.join() === 'refuso', JSON.stringify(c.posta));
+  assert(/refuso non è una casella della posta/.test(mr(['config'], { MR_CONFIG: f }).out), 'avviso nel testo');
 });
 test('S6: tipi stretti in posta → exit 2', () => {
   for (const [nome, posta, re] of [
@@ -144,12 +181,13 @@ test('condizione di arch: MR_CONFIG verso un file che manca, anche con MR_CASELL
   assert(!c.esiste && c.esplicito && c.posta.ricerca === false, JSON.stringify(c.posta));
 });
 test('S1: senza file e senza MR_CONFIG la posta resta spenta, anche con MR_CASELLA valida; il resto come prima', () => {
-  // HOME finta: nessun ~/.mr/config.json possibile
-  const casa = join(tmp, 'casa');
-  mkdirSync(casa, { recursive: true });
-  const r = mr(['trova', '--posta', 'melograno'], { HOME: casa, MR_CASELLA: 'alfa', MR_SESSIONI_TSV: join(radice, '_code/_arch/tool/posta/sessioni.tsv'), MR_POSTA_DIR: POSTA });
+  // il file di default sta nella home dell'utente del sistema (userInfo, non HOME): se chi lancia i test ne
+  // ha uno, questa prova non si può fare senza toccarlo, e si salta dicendolo
+  const vero = join(userInfo().homedir, '.mr', 'config.json');
+  if (existsSync(vero)) { console.log(`     (saltata: esiste ${vero})`); return; }
+  const r = mr(['trova', '--posta', 'melograno'], { MR_SESSIONI_TSV: join(radice, '_code/_arch/tool/posta/sessioni.tsv'), MR_POSTA_DIR: POSTA });
   assert(r.code === 2 && /spenta \(nessun file di configurazione\)/.test(r.err), `exit ${r.code} ${r.err}`);
-  const c = cfgJson({ HOME: casa });
+  const c = cfgJson({});
   assert(!c.esiste && !c.esplicito && c.valori.radice.fonte === 'default' && c.valori['percorsi.posta'].fonte === 'default', JSON.stringify(c.valori.radice));
 });
 test('errori: JSON rotto, formato sconosciuto, tipo sbagliato → exit 2 su ogni comando, con il percorso', () => {
